@@ -1,5 +1,9 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import { BearerConnectionCredential, BearerConnectionProfile } from "../src/connection/catalog.ts";
+import { BearerConnectionTarget } from "../src/connection/model.ts";
 
 import * as Story from "../testkit/story/Story.ts";
 
@@ -444,6 +448,158 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
             token: "token-v2",
           },
         }),
+      );
+    },
+  );
+
+  it.effect("reconnects a saved server after another window repairs its expired credential", () => {
+    const box = Story.Host.define("env-cross-window-repair", {
+      label: "Tailnet Box",
+      httpBaseUrl: "https://cross-window-repair.example.test",
+      acceptedBearerTokens: ["repaired-token"],
+    });
+    const connectionId = `bearer:${box.environmentId}:https://cross-window-repair.example.test`;
+
+    return Story.make({ name: "cross-window-credential-repair", hosts: [box] })(
+      Story.Client.registerBearer(box, { bearerToken: "expired-token" }),
+      Story.Client.awaitPhase(box, "blocked"),
+      Story.do("another window repairs the saved credential", (state) =>
+        Effect.gen(function* () {
+          state.storage.credentials.set(
+            connectionId,
+            new BearerConnectionCredential({ token: "repaired-token" }),
+          );
+          yield* state.platform.emitConnectionCatalogChange;
+        }),
+      ),
+      Story.Client.awaitConnected(box),
+      Connection.expectStorage(box, {
+        bearerCredential: { connectionId, token: "repaired-token" },
+      }),
+    );
+  });
+
+  it.effect(
+    "reconciles saved catalog changes from another window without replacing unrelated sessions",
+    () => {
+      const saved = Story.Host.define("env-cross-window-saved", {
+        label: "Saved Box",
+        httpBaseUrl: "https://cross-window-saved.example.test",
+        acceptedBearerTokens: ["saved-token", "renewed-token"],
+      });
+      const toggled = Story.Host.define("env-cross-window-toggled", {
+        label: "Toggled Box",
+        httpBaseUrl: "https://cross-window-toggled.example.test",
+      });
+      const platform = Story.Host.define("env-cross-window-platform", {
+        label: "Platform Box",
+        httpBaseUrl: "http://127.0.0.1:4773",
+      });
+      const addedLabel = "Added Box";
+      const added = Story.Host.define("env-cross-window-added", {
+        label: addedLabel,
+        httpBaseUrl: "https://cross-window-added.example.test",
+      });
+      const savedConnectionId = `bearer:${saved.environmentId}:https://cross-window-saved.example.test`;
+      const addedConnectionId = `bearer:${added.environmentId}:https://cross-window-added.example.test`;
+
+      return Story.make({
+        name: "cross-window-catalog-reconciliation",
+        hosts: [saved, toggled, platform, added],
+      })(
+        Story.Client.registerBearer(saved, { bearerToken: "saved-token" }),
+        Story.Client.registerBearer(toggled),
+        Story.Client.setPlatformPrimary(platform),
+        Story.Client.awaitConnected(saved),
+        Story.Client.awaitConnected(toggled),
+        Story.Client.awaitConnected(platform),
+
+        Story.do("another window pins saved and platform environments", (state) =>
+          Effect.gen(function* () {
+            state.storage.pinnedEnvs.add(saved.environmentId);
+            state.storage.pinnedEnvs.add(platform.environmentId);
+            yield* state.platform.emitConnectionCatalogChange;
+          }),
+        ),
+        Story.settle(2),
+        Connection.expectEntry(saved, { pinned: true }),
+        Connection.expectEntry(platform, { pinned: true }),
+        Story.Client.expectConnected(saved, { generation: 1 }),
+        Story.Client.expectConnected(toggled, { generation: 1 }),
+        Story.Client.expectConnected(platform, { generation: 1 }),
+
+        Story.do("another window renews the saved credential", (state) =>
+          Effect.gen(function* () {
+            state.storage.credentials.set(
+              savedConnectionId,
+              new BearerConnectionCredential({ token: "renewed-token" }),
+            );
+            yield* state.platform.emitConnectionCatalogChange;
+          }),
+        ),
+        Story.settle(2),
+        Story.Client.awaitConnected(saved),
+        Connection.expectTransport(saved, { minSocketCount: 2 }),
+        Story.Client.expectConnected(toggled, { generation: 1 }),
+        Story.Client.expectConnected(platform, { generation: 1 }),
+
+        Story.do("another window disables the toggled environment", (state) =>
+          Effect.gen(function* () {
+            state.storage.disabledEnvs.add(toggled.environmentId);
+            yield* state.platform.emitConnectionCatalogChange;
+          }),
+        ),
+        Story.Client.awaitPhase(toggled, "available", (connection) => !connection.desired),
+        Connection.expectEntry(toggled, { enabled: false }),
+        Story.do("another window enables the toggled environment", (state) =>
+          Effect.gen(function* () {
+            state.storage.disabledEnvs.delete(toggled.environmentId);
+            yield* state.platform.emitConnectionCatalogChange;
+          }),
+        ),
+        Story.Client.awaitConnected(toggled),
+
+        Story.do("another window adds a saved environment", (state) =>
+          Effect.gen(function* () {
+            state.storage.targetsByEnv.set(added.environmentId, [
+              new BearerConnectionTarget({
+                environmentId: added.environmentId,
+                label: addedLabel,
+                connectionId: addedConnectionId,
+              }),
+            ]);
+            state.storage.profiles.set(
+              addedConnectionId,
+              new BearerConnectionProfile({
+                connectionId: addedConnectionId,
+                environmentId: added.environmentId,
+                label: addedLabel,
+                httpBaseUrl: added.options.httpBaseUrl,
+                wsBaseUrl: "wss://cross-window-added.example.test",
+              }),
+            );
+            state.storage.credentials.set(
+              addedConnectionId,
+              new BearerConnectionCredential({ token: "bearer-token-1" }),
+            );
+            yield* state.platform.emitConnectionCatalogChange;
+          }),
+        ),
+        Story.Client.awaitConnected(added),
+        Connection.expectEntry(added, { present: true }),
+
+        Story.do("another window removes the original saved environment", (state) =>
+          Effect.gen(function* () {
+            state.storage.targetsByEnv.delete(saved.environmentId);
+            state.storage.profiles.delete(savedConnectionId);
+            state.storage.credentials.delete(savedConnectionId);
+            yield* state.platform.emitConnectionCatalogChange;
+          }),
+        ),
+        Story.settle(2),
+        Connection.expectEntry(saved, { present: false }),
+        Story.Client.expectConnected(toggled),
+        Story.Client.expectConnected(platform, { generation: 1 }),
       );
     },
   );

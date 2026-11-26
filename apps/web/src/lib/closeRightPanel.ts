@@ -22,7 +22,5 @@ export function closeRightPanel(
       deviceState: source.kind === "device" ? readLoadedDeviceState(threadRef.environmentId) : null,
     });
   }
-  const panels = useRightPanelStore.getState();
-  panels.setMaximized(threadRef, false);
-  panels.close(threadRef);
+  useRightPanelStore.getState().close(threadRef);
 }

@@ -58,6 +58,7 @@ import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentPresentations, environmentSummaries } from "../state/presentation";
 import { readProjectCollectionsDocument } from "../hooks/useProjectCollections";
 import { resolveProjectCollectionScopedProjectKeys } from "./Sidebar.logic";
+import { isAnnouncingWindow } from "../windowScope";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
@@ -397,13 +398,15 @@ export function startThreadNotifications(
       gate: createThreadNotificationGate<ThreadId>((threadId, kind) => {
         const state = entry.previous.get(threadId);
         if (!state) return;
-        void getMessages().then((m) => {
-          if (watched.get(environmentId) !== entry) return;
-          const current = entry.previous.get(threadId);
-          if (current && visitedAtMs(current.thread) <= visitedAtMs(state.thread)) {
-            present(environmentId, state, kind, m);
-          }
-        });
+        void Promise.all([getMessages(), announcesHere(environmentId, state.thread)]).then(
+          ([m, announces]) => {
+            if (!announces || watched.get(environmentId) !== entry) return;
+            const current = entry.previous.get(threadId);
+            if (current && visitedAtMs(current.thread) <= visitedAtMs(state.thread)) {
+              present(environmentId, state, kind, m);
+            }
+          },
+        );
       }),
     };
     let threads: ReadonlyArray<OrchestrationV2ThreadShell> | null = null;
@@ -543,6 +546,17 @@ export function startThreadNotifications(
       readProjectGroups(),
     );
     closeHiddenPending();
+  };
+  // Desktop windows each run this coordinator; the one the user would look at announces a thread.
+  const announcesHere = async (environmentId: EnvironmentId, thread: EnvironmentThreadShell) => {
+    const windows = await window.desktopBridge?.listAppWindows?.().catch(() => undefined);
+    if (windows === undefined || windows.length < 2) return true;
+    const projectGroups = readProjectGroups();
+    const projectKey = `${environmentId}:${thread.projectId}`;
+    return isAnnouncingWindow(windows, (scope) => {
+      const keys = collectionScopedProjectKeys(scope, projectGroups);
+      return keys === null || keys.has(projectKey);
+    });
   };
   const unsubscribeProjectScope = useUiStateStore.subscribe((state, previous) => {
     if (
