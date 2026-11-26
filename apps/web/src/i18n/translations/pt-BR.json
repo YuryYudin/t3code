@@ -6687,6 +6687,7 @@
   "12e3af154119250d": "Informe o caminho do projeto (ex.: ~/projects/my-app)",
   "01130a32d8feeee2": "Pesquisar...",
   "775104da56d9c000": "Informe o caminho (ex.: ~/projects/my-app)",
+  "957eba58a87e9277": "Nova janela",
   "68c3690b2351b448": "Informe a URL de clone do Git",
   "5b6e3b63f0dad1df": ["Informe o repositório do ", ["source"], " (", ["hint"], ")"],
   "f24a9891c7178b0b": "Mudar tema",
@@ -7982,6 +7983,7 @@
   "6392f9e0f61ae70c": "Nenhum projeto ainda",
   "19df05d390e2c3ae": "Mostrar todos os projetos",
   "84fa7d3765db7e84": "Nenhuma thread ainda",
+  "6212d5d884d4590c": ["Abrir ", ["collection"], " em uma nova janela"],
   "5a1318ba39deca58": [
     {
       "i": 1,

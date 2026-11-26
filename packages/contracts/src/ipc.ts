@@ -92,7 +92,7 @@ export type DesktopUpdateStatus =
 export type DesktopRuntimeArch = "arm64" | "x64" | "other";
 export type DesktopTheme = "light" | "dark" | "system";
 export type DesktopUpdateChannel = "latest" | "nightly";
-export type DesktopAppStageLabel = "Alpha" | "Beta" | "Dev" | "Nightly";
+export type DesktopAppStageLabel = "Beta" | "Dev" | "Latest" | "Nightly";
 
 export const DesktopUpdateStatusSchema = Schema.Literals([
   "disabled",
@@ -108,7 +108,7 @@ export const DesktopUpdateStatusSchema = Schema.Literals([
 export const DesktopRuntimeArchSchema = Schema.Literals(["arm64", "x64", "other"]);
 export const DesktopThemeSchema = Schema.Literals(["light", "dark", "system"]);
 export const DesktopUpdateChannelSchema = Schema.Literals(["latest", "nightly"]);
-export const DesktopAppStageLabelSchema = Schema.Literals(["Alpha", "Beta", "Dev", "Nightly"]);
+export const DesktopAppStageLabelSchema = Schema.Literals(["Beta", "Dev", "Latest", "Nightly"]);
 
 export interface DesktopAppBranding {
   baseName: string;
@@ -1128,6 +1128,32 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+/**
+ * The sidebar scope a desktop window is pinned to, in the web client's encoded
+ * form (`all`, `unfiled`, `collection:<id>`, `project:<key>`). The main process
+ * treats it as opaque: it only carries it into a window's launch URL and
+ * persists it so the window can be restored with the same scope.
+ */
+export const DesktopWindowScopeSchema = Schema.String.check(Schema.isTrimmed()).check(
+  Schema.isNonEmpty(),
+  Schema.isMaxLength(600),
+);
+export type DesktopWindowScope = typeof DesktopWindowScopeSchema.Type;
+
+export const DesktopOpenWindowInputSchema = Schema.Struct({
+  scope: Schema.optionalKey(DesktopWindowScopeSchema),
+});
+export type DesktopOpenWindowInput = typeof DesktopOpenWindowInputSchema.Type;
+
+/** An app window as the asking window sees it. `focusOrder` grows each time a window is used. */
+export const DesktopAppWindowPresenceSchema = Schema.Struct({
+  self: Schema.Boolean,
+  focused: Schema.Boolean,
+  focusOrder: Schema.Number,
+  scope: Schema.NullOr(Schema.String),
+});
+export type DesktopAppWindowPresence = typeof DesktopAppWindowPresenceSchema.Type;
+
 export interface DesktopBridge {
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
@@ -1181,6 +1207,8 @@ export interface DesktopBridge {
   setClientSettings: (settings: ClientSettings) => Promise<void>;
   getConnectionCatalog: () => Promise<string | null>;
   setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
+  clearConnectionCatalog?: () => Promise<void>;
+  onConnectionCatalogChanged?: (listener: () => void) => () => void;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;
   resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>;
   requestSnapShotPermissions: (includeAccessibility: boolean) => Promise<void>;
@@ -1247,6 +1275,21 @@ export interface DesktopBridge {
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
   /** Writes a PNG from the main process; the renderer's clipboard rejects writes while the window is unfocused. */
   writeClipboardPng: (png: Uint8Array) => Promise<void>;
+  /**
+   * Open another app window, pinned to a sidebar scope when one is given.
+   * Optional: older desktop builds lack it, and web callers hide the action.
+   */
+  openWindow?: (input: DesktopOpenWindowInput) => Promise<void>;
+  /**
+   * Tell the main process which scope the calling window now shows so it can
+   * restore the window with that scope. Optional like `openWindow`.
+   */
+  setWindowScope?: (scope: DesktopWindowScope) => Promise<void>;
+  /**
+   * Every app window, so the windows agree which one announces a thread notification. Optional
+   * like `openWindow`.
+   */
+  listAppWindows?: () => Promise<ReadonlyArray<DesktopAppWindowPresence>>;
   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;
   checkSystemPermission: (pane: SystemSettingsPane) => Promise<boolean>;
   probeRemoteEditors: () => Promise<readonly EditorId[]>;

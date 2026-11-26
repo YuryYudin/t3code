@@ -91,7 +91,9 @@ function layerDesktopWindow(
   } = {},
 ) {
   return Layer.succeed(DesktopWindow.DesktopWindow, {
+    create: () => Effect.die("unexpected window creation"),
     createMain: Effect.die("unexpected window creation"),
+    setWindowScope: () => Effect.die("unexpected window scope update"),
     ensureMain: Effect.die("unexpected window creation"),
     revealOrCreateMain: Effect.die("unexpected window creation"),
     activate: input.activate ?? Effect.void,
@@ -108,6 +110,7 @@ function layerDesktopWindow(
     revealThreadPopout: () => Effect.void,
     threadPopout: () => Effect.succeedNone,
     runMainContentsCommand: () => Effect.void,
+    runFocusedContentsCommand: () => Effect.void,
     syncAppearance: Effect.void,
   });
 }

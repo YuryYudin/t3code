@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { ManagedPolicyLimits } from "@t3tools/contracts";
+import { DesktopAppWindowPresenceSchema, type ManagedPolicyLimits } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import * as FileSystem from "effect/FileSystem";
@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
@@ -33,15 +34,50 @@ import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
+import * as DesktopConfig from "../../app/DesktopConfig.ts";
+import * as DesktopAppWindowRegistry from "../../window/DesktopAppWindowRegistry.ts";
+import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import {
   getLocalEnvironmentBootstraps,
   installRelayTelemetryEnabled,
+  getWindowFullscreenState,
+  openWindow,
+  pasteAsText,
   pickFolder,
   probeRemoteEditors,
   readMedia,
   syncHtmlFullscreen,
+  revealWindow,
+  setWindowScope,
+  listAppWindows,
   toLocalBackendPath,
 } from "./window.ts";
+
+// Fake app windows, keyed the way Electron keys them: a window id plus the
+// webContents id its renderer sends IPC from.
+function makeAppWindow(id: number, options: { readonly fullscreen?: boolean } = {}) {
+  const window = {
+    id,
+    webContents: { id: id + 100, isDestroyed: () => false },
+    isDestroyed: () => false,
+    isFocused: () => false,
+    isFullScreen: () => options.fullscreen ?? false,
+    on: () => window,
+  };
+  return window as unknown as Electron.BrowserWindow & { readonly id: number };
+}
+
+// Registers the given windows in creation order, so the last one is the
+// "most recently focused" fallback while nothing is focused.
+const appWindowRegistryLayer = (windows: readonly Electron.BrowserWindow[]) =>
+  Layer.effect(
+    DesktopAppWindowRegistry.DesktopAppWindowRegistry,
+    Effect.gen(function* () {
+      const registry = yield* DesktopAppWindowRegistry.make;
+      for (const window of windows) yield* registry.register(window, null);
+      return registry;
+    }),
+  );
 
 const readyWslConfig: DesktopBackendManager.DesktopBackendStartConfig = {
   executablePath: "wsl.exe",
@@ -176,6 +212,7 @@ describe("pickFolder", () => {
             pickFolder: () => Effect.succeedSome(selectedFolder),
           }),
           Layer.mock(ElectronWindow.ElectronWindow)({ focusedMainOrFirst: Effect.succeedNone }),
+          appWindowRegistryLayer([]),
           DesktopBackendPool.layerTest(instances),
           DesktopAppSettings.layerTest({
             ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
@@ -429,8 +466,99 @@ describe("readMedia", () => {
   );
 });
 
+describe("getWindowFullscreenState", () => {
+  it.effect("reads the state of the window that asked, not the most recent one", () => {
+    const fullscreen = makeAppWindow(1, { fullscreen: true });
+    const windowed = makeAppWindow(2);
+
+    return Effect.gen(function* () {
+      assert.isTrue(
+        yield* getWindowFullscreenState.handler({
+          sender: { id: fullscreen.webContents.id },
+          returnValue: undefined,
+        }),
+      );
+      assert.isFalse(
+        yield* getWindowFullscreenState.handler({
+          sender: { id: windowed.webContents.id },
+          returnValue: undefined,
+        }),
+      );
+      // No event (or an unknown sender): fall back to the most recent window.
+      assert.isFalse(yield* getWindowFullscreenState.handler());
+    }).pipe(Effect.provide(appWindowRegistryLayer([fullscreen, windowed])));
+  });
+});
+
+describe("pasteAsText", () => {
+  it.effect(
+    "pastes into the focused guest only after the main renderer acknowledges the menu action",
+    () => {
+      const paste = vi.fn();
+      const window = makeAppWindow(1);
+      const other = makeAppWindow(2);
+      const sender = { id: window.webContents.id };
+      focusedWebContents.mockReturnValue({ paste, isDestroyed: () => false });
+      ownerWindow.mockReturnValue(window);
+
+      return Effect.gen(function* () {
+        yield* pasteAsText.handler(undefined, { sender });
+        assert.equal(paste.mock.calls.length, 1);
+
+        yield* pasteAsText.handler(undefined, { sender: { id: 99 } });
+        assert.equal(paste.mock.calls.length, 1);
+        // Another app window asking does not paste into this one's focused contents.
+        yield* pasteAsText.handler(undefined, { sender: { id: other.webContents.id } });
+        assert.equal(paste.mock.calls.length, 1);
+        ownerWindow.mockReturnValue({}); // A focused PiP/other BrowserWindow.
+        yield* pasteAsText.handler(undefined, { sender });
+        assert.equal(paste.mock.calls.length, 1);
+        ownerWindow.mockReturnValue(null); // Detached contents.
+        yield* pasteAsText.handler(undefined, { sender });
+        assert.equal(paste.mock.calls.length, 1);
+        ownerWindow.mockReturnValue(window);
+        focusedWebContents.mockReturnValue({ paste, isDestroyed: () => true });
+        yield* pasteAsText.handler(undefined, { sender });
+        assert.equal(paste.mock.calls.length, 1);
+        focusedWebContents.mockReturnValue(null);
+        yield* pasteAsText.handler(undefined, { sender });
+        assert.equal(paste.mock.calls.length, 1);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            appWindowRegistryLayer([window, other]),
+            Layer.mock(DesktopWindow.DesktopWindow)({ threadPopout: () => Effect.succeedNone }),
+          ),
+        ),
+      );
+    },
+  );
+});
+
+describe("revealWindow", () => {
+  it.effect("reveals the app window that asks, and nothing for other pages", () => {
+    const first = makeAppWindow(1);
+    const second = makeAppWindow(2);
+    const reveal = vi.fn(() => Effect.void);
+    return Effect.gen(function* () {
+      yield* revealWindow.handler(undefined, { sender: { id: 99 } });
+      assert.equal(reveal.mock.calls.length, 0);
+      yield* revealWindow.handler(undefined, { sender: { id: second.webContents.id } });
+      assert.deepEqual(reveal.mock.calls, [[second]]);
+      yield* revealWindow.handler(undefined, { sender: { id: first.webContents.id } });
+      assert.deepEqual(reveal.mock.calls, [[second], [first]]);
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          appWindowRegistryLayer([first, second]),
+          Layer.mock(ElectronWindow.ElectronWindow)({ reveal }),
+        ),
+      ),
+    );
+  });
+});
 describe("syncHtmlFullscreen", () => {
-  const fullscreenWindow = (fullscreen: boolean, { animatedExit = false } = {}) => {
+  const fullscreenWindow = (fullscreen: boolean, { animatedExit = false, id = 1 } = {}) => {
     let current = fullscreen;
     let exiting = false;
     const queued: boolean[] = [];
@@ -453,18 +581,33 @@ describe("syncHtmlFullscreen", () => {
       for (const next of queued.splice(0)) setFullScreen(next);
     };
     const window = {
-      webContents: { id: 1 },
+      id,
+      webContents: { id: id + 100, isDestroyed: () => false },
       isDestroyed: () => false,
+      isFocused: () => false,
       isFullScreen: () => current,
       setFullScreen,
       on: (event: string, listener: () => void) => {
         if (event === "leave-full-screen") leaveListeners.push(listener);
       },
     } as unknown as Electron.BrowserWindow;
-    const layer = Layer.mock(ElectronWindow.ElectronWindow)({ main: Effect.succeedSome(window) });
+    const layer = appWindowRegistryLayer([window]);
     return { window, setFullScreen, finishExit, layer };
   };
-  const fromMainRenderer = { sender: { id: 1 } };
+  const fromMainRenderer = { sender: { id: 101 } };
+
+  it.effect("takes the screen for the app window whose page asks", () => {
+    const first = fullscreenWindow(false);
+    const second = fullscreenWindow(false, { id: 2 });
+    return Effect.gen(function* () {
+      yield* syncHtmlFullscreen.handler(true, { sender: { id: 102 } });
+      assert.isTrue(second.window.isFullScreen());
+      assert.isFalse(first.window.isFullScreen());
+
+      yield* syncHtmlFullscreen.handler(true, { sender: { id: 99 } });
+      assert.isFalse(first.window.isFullScreen());
+    }).pipe(Effect.provide(appWindowRegistryLayer([first.window, second.window])));
+  });
 
   it.effect("takes the screen for the app's own fullscreen element and gives it back", () => {
     const { window, layer } = fullscreenWindow(false);
@@ -519,3 +662,134 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       assert.include(editors, "webstorm");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+const environmentInput = {
+  dirname: "/repo/apps/desktop/dist-electron",
+  homeDirectory: "/Users/alice",
+  platform: "darwin",
+  processArch: "arm64",
+  appVersion: "1.2.3",
+  appPath: "/repo",
+  isPackaged: false,
+  resourcesPath: "/repo/resources",
+  runningUnderArm64Translation: false,
+} satisfies DesktopEnvironment.MakeDesktopEnvironmentInput;
+
+describe("pickFolder", () => {
+  it.effect("attaches the folder dialog to the window that asked", () => {
+    const first = makeAppWindow(11);
+    const second = makeAppWindow(12);
+    const owners: Array<Option.Option<Electron.BrowserWindow>> = [];
+
+    return Effect.gen(function* () {
+      const result = yield* pickFolder.handler(undefined, {
+        sender: { id: first.webContents.id },
+      });
+
+      assert.strictEqual(result, "/projects/app");
+      assert.deepEqual(owners, [Option.some(first)]);
+
+      // An unknown sender still attaches the dialog to a visible window.
+      yield* pickFolder.handler(undefined, { sender: { id: 9_999 } });
+      assert.deepEqual(owners[1], Option.some(second));
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(ElectronDialog.ElectronDialog)({
+            pickFolder: (input) => {
+              owners.push(input.owner);
+              return Effect.succeedSome("/projects/app");
+            },
+          }),
+          appWindowRegistryLayer([first, second]),
+          DesktopBackendPool.layerTest([defaultWslInstance]),
+          DesktopAppSettings.layerTest(),
+          DesktopWslEnvironment.layerTest(),
+          DesktopEnvironment.layer(environmentInput).pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest({}))),
+          ),
+        ),
+      ),
+    );
+  });
+});
+
+describe("openWindow", () => {
+  it.effect("opens a window for the requested scope and rejects an invalid one", () =>
+    Effect.gen(function* () {
+      const created: unknown[] = [];
+      const layer = Layer.mock(DesktopWindow.DesktopWindow)({
+        create: (input) =>
+          Effect.sync(() => created.push(input)).pipe(Effect.as({} as Electron.BrowserWindow)),
+      });
+
+      yield* openWindow.handler({ scope: "collection:abc" }).pipe(Effect.provide(layer));
+      yield* openWindow.handler({}).pipe(Effect.provide(layer));
+      assert.deepEqual(created, [{ scope: "collection:abc" }, {}]);
+
+      const rejected = yield* Effect.exit(
+        openWindow.handler({ scope: " untrimmed " }).pipe(Effect.provide(layer)),
+      );
+      assert.equal(rejected._tag, "Failure");
+      assert.equal(created.length, 2);
+    }),
+  );
+});
+
+const decodeAppWindows = Schema.decodeUnknownEffect(Schema.Array(DesktopAppWindowPresenceSchema));
+
+describe("listAppWindows", () => {
+  it.effect("lists every app window with its scope and marks the one that asked", () => {
+    const first = makeAppWindow(31);
+    const second = makeAppWindow(32);
+
+    return Effect.gen(function* () {
+      const registry = yield* DesktopAppWindowRegistry.DesktopAppWindowRegistry;
+      yield* registry.setScope(first, "collection:work");
+      yield* registry.markFocused(first);
+
+      const windows = yield* decodeAppWindows(
+        yield* listAppWindows.handler(undefined, { sender: { id: second.webContents.id } }),
+      );
+      assert.deepEqual(
+        windows.map(({ self, focused, scope }) => ({ self, focused, scope })),
+        [
+          { self: false, focused: false, scope: "collection:work" },
+          { self: true, focused: false, scope: null },
+        ],
+      );
+      // The window used last ranks first, whether or not it has the keyboard now.
+      assert.isAbove(windows[0]!.focusOrder, windows[1]!.focusOrder);
+    }).pipe(Effect.provide(appWindowRegistryLayer([first, second])));
+  });
+});
+
+describe("setWindowScope", () => {
+  it.effect("routes the scope to the window that reported it", () => {
+    const first = makeAppWindow(21);
+    const second = makeAppWindow(22);
+    const applied: { readonly windowId: number; readonly scope: string | null }[] = [];
+
+    return Effect.gen(function* () {
+      const registry = yield* DesktopAppWindowRegistry.DesktopAppWindowRegistry;
+      yield* setWindowScope.handler("collection:one", { sender: { id: first.webContents.id } });
+      assert.deepEqual(applied, [{ windowId: first.id, scope: "collection:one" }]);
+      assert.isNull(Option.getOrThrow(yield* registry.findBySender(second.webContents.id)).scope);
+
+      // A renderer that is not an app window cannot move another window's scope.
+      yield* setWindowScope.handler("collection:two", { sender: { id: 9_999 } });
+      assert.deepEqual(applied, [{ windowId: first.id, scope: "collection:one" }]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          appWindowRegistryLayer([first, second]),
+          Layer.mock(DesktopWindow.DesktopWindow)({
+            setWindowScope: (window, scope) =>
+              Effect.sync(() => {
+                applied.push({ windowId: window.id, scope });
+              }),
+          }),
+        ),
+      ),
+    );
+  });
+});
