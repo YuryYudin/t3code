@@ -19446,6 +19446,13 @@
   "d797fbfe831c7e34": "Ouvrir tous les environnements",
   "f8b3f2e302dc515d": "Portée des environnements",
   "6cecf6b05caea42f": "Aucun environnement",
+  "2cc08647bf57a097": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " environnement"], "other": [["count"], " environnements"] }
+    ]
+  ],
   "51bac5d7ec223674": "Tous les environnements",
   "6a89b55580e58502": "Rechercher des environnements",
   "70443e30b2fc80c8": "Portée des checkouts",
@@ -23879,5 +23886,9 @@
   "db7510b9fd01d062": "Remplacements",
   "4b0d04596075e4c8": "Chaque dépôt utilise le compte par défaut. Ajoutez un remplacement pour utiliser un autre identifiant pour un propriétaire ou un dépôt.",
   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
-  "d474542c17ada902": "Ajouter un remplacement"
+  "d474542c17ada902": "Ajouter un remplacement",
+  "5c2036a9f7edfd15": "Icônes de la collection",
+  "11c8e04b5552878d": "Emojis de la collection",
+  "e3807efeed689895": "Choisir l’icône de la collection",
+  "583a483902ccc5c6": "Choisissez une icône et une couleur, ou utilisez un emoji."
 }

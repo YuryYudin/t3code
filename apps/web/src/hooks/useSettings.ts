@@ -25,6 +25,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { splitDedicatedServerPatch } from "@t3tools/client-runtime/state/shared-settings";
 import { ensureLocalApi } from "~/localApi";
 import { subscribeBrowserClientSettingsWrites } from "~/clientPersistenceStorage";
 import {
@@ -626,13 +627,24 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
     options?: { readonly onFailed?: () => void; readonly onSaved?: () => void },
   ) => {
     const { serverPatch, clientPatch } = splitPatch(patch);
+    const { genericPatch: genericServerPatch, dedicatedPatch } =
+      splitDedicatedServerPatch(serverPatch);
+
+    if (dedicatedPatch !== undefined) {
+      options?.onFailed?.();
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Setting not saved")),
+        description: m(PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE),
+      });
+    }
 
     const canWriteServerPatch =
       environmentId === null ||
-      requiredScopesForServerSettingsPatch(serverPatch).every((scope) =>
+      requiredScopesForServerSettingsPatch(genericServerPatch).every((scope) =>
         readEnvironmentScope(environmentId, scope),
       );
-    if (Object.keys(serverPatch).length > 0 && !canWriteServerPatch) {
+    if (Object.keys(genericServerPatch).length > 0 && !canWriteServerPatch) {
       options?.onFailed?.();
       toastManager.add({
         type: "warning",
@@ -643,10 +655,10 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
         ),
       });
     }
-    if (Object.keys(serverPatch).length > 0 && canWriteServerPatch) {
+    if (Object.keys(genericServerPatch).length > 0 && canWriteServerPatch) {
       if (environmentId) {
         void persistServerSettings(
-          { environmentId, input: { patch: serverPatch } },
+          { environmentId, input: { patch: genericServerPatch } },
           options?.onFailed,
         ).then((result) => {
           if (result._tag === "Success") options?.onSaved?.();

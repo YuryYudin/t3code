@@ -833,6 +833,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 onUnsnooze={noop}
                 onUnpin={noop}
                 onAcknowledgeWoke={noop}
+                projectCollectionDrag={null}
               />
             ))}
           </ul>

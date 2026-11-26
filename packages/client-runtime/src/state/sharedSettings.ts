@@ -3,10 +3,25 @@ import type {
   EnvironmentId,
   ProjectId,
   ServerSettings,
+  ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import type { ProjectGroup } from "./projectGrouping.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+
+export type DedicatedServerSettingsPatch = Pick<ServerSettingsPatch, "projectCollections">;
+export type GenericServerSettingsPatch = Omit<ServerSettingsPatch, "projectCollections">;
+
+export function splitDedicatedServerPatch(patch: ServerSettingsPatch): {
+  readonly genericPatch: GenericServerSettingsPatch;
+  readonly dedicatedPatch?: DedicatedServerSettingsPatch;
+} {
+  const { projectCollections, ...genericPatch } = patch;
+  return {
+    genericPatch,
+    ...(projectCollections === undefined ? {} : { dedicatedPatch: { projectCollections } }),
+  };
+}
 
 export function supportsSharedSettingsSync(environment: {
   readonly connection: { readonly phase: EnvironmentConnectionPhase };

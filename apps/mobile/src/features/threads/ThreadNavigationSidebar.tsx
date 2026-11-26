@@ -1,9 +1,9 @@
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import { useGT, useMessages } from "gt-react-native";
+import { resolveScratchProjectScopeKey } from "@t3tools/client-runtime/state/project-grouping";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import {
   useAppearancePreferences,
   useAndroidFloatingTabs,
@@ -23,8 +23,11 @@ import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
 import { useAtomValue } from "@effect/atom-react";
-import { use, useMemo, useRef, useState } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { DEFAULT_PROJECT_COLLECTIONS_DOCUMENT } from "@t3tools/contracts";
+import type { ProjectCollectionScope } from "@t3tools/client-runtime/state/project-collections";
+import { AsyncResult } from "effect/reactivity";
+import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Modal, Platform, StyleSheet, View } from "react-native";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { FLOATING_TABS } from "../layout/workspace/floating-workspace-tabs";
@@ -42,6 +45,8 @@ import {
   useThreadListOnScreen,
 } from "../../state/threads";
 import { useThreadListShelfPreferences } from "./use-thread-list-shelf-preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadListNow } from "./use-thread-list-now";
 import { usePendingThreadOrder } from "../../state/thread-order";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
@@ -70,12 +75,13 @@ import {
   buildHomeListFilterMenuItems,
   homeListFilterEnvironments,
 } from "../home/home-list-filter-menu";
+import { buildHomeProjectScopes, homeProjectIconFallbacksByKey } from "../home/homeThreadList";
 import {
-  buildHomeProjectScopes,
-  homeProjectIconFallbacksByKey,
-  resolveHomeProjectFilterScope,
-  sortHomeProjectScopes,
-} from "../home/homeThreadList";
+  buildMobileProjectCollectionsModel,
+  mobileProjectCollectionScopeKey,
+} from "../home/mobileProjectCollections";
+import { ProjectCollectionsSheet } from "../projects/ProjectCollectionsSheet";
+import { useProjectCollections } from "../projects/useProjectCollections";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thread-swipe-actions";
 import { usePendingTaskListActions } from "../home/usePendingTaskListActions";
 import { useThreadListActions } from "../home/useThreadListActions";
@@ -136,6 +142,7 @@ interface ThreadNavigationSidebarProps {
   readonly onOpenEnvironmentSettings: () => void;
   readonly onNewThreadOnBranch: (thread: EnvironmentThreadShell) => void;
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
+  readonly onStartNewProject: () => void;
   readonly onOpenPendingTask: (pendingTask: PendingNewTask) => void;
   readonly onSearchQueryChange: (query: string) => void;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
@@ -214,6 +221,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const { confirmDeletePendingTask } = usePendingTaskListActions((params) =>
     selectDetail({ name: "Thread", params }),
   );
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const projectCollections = useProjectCollections();
+  const [projectCollectionsOpen, setProjectCollectionsOpen] = useState(false);
+  const [scopeOverride, setScopeOverride] = useState<ProjectCollectionScope | null>(null);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const environments = homeListFilterEnvironments(
     workspaceEnvironments,
@@ -222,8 +234,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const availableEnvironmentIds = new Set(
     environments.map((environment) => environment.environmentId),
   );
-  const { options, setSelectedEnvironmentId, setSelectedProjectKey } =
-    useHomeListOptions(availableEnvironmentIds);
+  const {
+    options,
+    setSelectedEnvironmentId,
+    setSelectedProjectKey: setHomeSelectedProjectKey,
+  } = useHomeListOptions(availableEnvironmentIds);
   const searchEnvironmentIds =
     options.selectedEnvironmentId === null
       ? workspaceEnvironments
@@ -248,20 +263,110 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       ),
     [projects, options.selectedEnvironmentId, options.projectGroupingMode, messages],
   );
-  const projectFilterOptions = pickableProjectGroups(
-    sortHomeProjectScopes({
-      scopes: projectScopes,
+  const storedProjectCollectionScope = AsyncResult.isSuccess(preferencesResult)
+    ? (preferencesResult.value.projectCollectionScope ?? ({ kind: "all" } as const))
+    : ({ kind: "all" } as const);
+  const requestedProjectCollectionScope = scopeOverride ?? storedProjectCollectionScope;
+  const resolvedProjectCollectionScope = useMemo<ProjectCollectionScope>(() => {
+    if (requestedProjectCollectionScope.kind !== "project") {
+      return requestedProjectCollectionScope;
+    }
+    return {
+      kind: "project",
+      projectKey:
+        resolveScratchProjectScopeKey(requestedProjectCollectionScope.projectKey, projects, {
+          sidebarProjectGroupingMode: options.projectGroupingMode,
+          sidebarProjectGroupingOverrides: {},
+        }) ?? requestedProjectCollectionScope.projectKey,
+    };
+  }, [options.projectGroupingMode, projects, requestedProjectCollectionScope]);
+  const projectCollectionModel = useMemo(
+    () =>
+      buildMobileProjectCollectionsModel({
+        projects,
+        threads,
+        pendingTasks,
+        environmentId: options.selectedEnvironmentId,
+        projectGroupingMode: options.projectGroupingMode,
+        projectSortOrder: options.projectSortOrder,
+        document: projectCollections.document ?? DEFAULT_PROJECT_COLLECTIONS_DOCUMENT,
+        scope: resolvedProjectCollectionScope,
+        resolve: messages,
+      }),
+    [
+      options.projectGroupingMode,
+      options.projectSortOrder,
+      options.selectedEnvironmentId,
+      pendingTasks,
+      projectCollections.document,
+      projects,
+      resolvedProjectCollectionScope,
       threads,
-      pendingTasks: [],
-      projectSortOrder: "updated_at",
-    }),
-  ).map((scope) => ({
-    key: scope.key,
-    label: scope.title,
-  }));
+      messages,
+    ],
+  );
   const projectIconFallbacksByKey = useMemo(
     () => homeProjectIconFallbacksByKey(projectScopes),
     [projectScopes],
+  );
+  const selectedProjectKey =
+    projectCollectionModel.activeScope.kind === "project"
+      ? projectCollectionModel.activeScope.projectKey
+      : null;
+  const projectFilterOptions = useMemo(
+    () =>
+      projectCollectionModel.projectChoices.map((project) => ({
+        key: project.projectKey,
+        label: project.label,
+      })),
+    [projectCollectionModel.projectChoices],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles the persisted collection scope with the new-task project filter
+  useEffect(() => {
+    const activeProjectKey =
+      projectCollectionModel.activeScope.kind === "project"
+        ? projectCollectionModel.activeScope.projectKey
+        : null;
+    if (
+      AsyncResult.isSuccess(preferencesResult) &&
+      options.selectedProjectKey !== activeProjectKey
+    ) {
+      setHomeSelectedProjectKey(activeProjectKey);
+    }
+    if (projectCollections.document === null) return;
+    if (
+      mobileProjectCollectionScopeKey(requestedProjectCollectionScope) !==
+      mobileProjectCollectionScopeKey(projectCollectionModel.activeScope)
+    ) {
+      setScopeOverride(projectCollectionModel.activeScope);
+      if (AsyncResult.isSuccess(preferencesResult)) {
+        void savePreferences({ projectCollectionScope: projectCollectionModel.activeScope });
+      }
+    }
+  }, [
+    preferencesResult,
+    options.selectedProjectKey,
+    projectCollectionModel.activeScope,
+    projectCollections.document,
+    savePreferences,
+    setHomeSelectedProjectKey,
+    requestedProjectCollectionScope,
+  ]);
+  const setProjectCollectionScope = useCallback(
+    (scope: ProjectCollectionScope) => {
+      setScopeOverride(scope);
+      setHomeSelectedProjectKey(scope.kind === "project" ? scope.projectKey : null);
+      void savePreferences({ projectCollectionScope: scope });
+    },
+    [savePreferences, setHomeSelectedProjectKey],
+  );
+  const setSelectedProjectKey = useCallback(
+    (projectKey: string | null) => {
+      setProjectCollectionScope(
+        projectKey === null ? { kind: "all" } : { kind: "project", projectKey },
+      );
+    },
+    [setProjectCollectionScope],
   );
   const projectTitleByProjectKey = useMemo(
     () =>
@@ -278,7 +383,43 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       ),
     [projectScopes],
   );
-  const selectedProjectScope = resolveHomeProjectFilterScope(projectScopes, projects, options);
+  const selectedProjectRefsForList = useMemo(() => {
+    if (projectCollectionModel.activeScope.kind === "all") return null;
+    const refs = new Map(
+      projectCollectionModel.visibleProjects.map((project) => [
+        scopedProjectKey(project.environmentId, project.id),
+        { environmentId: project.environmentId, projectId: project.id },
+      ]),
+    );
+    for (const pendingTask of projectCollectionModel.visiblePendingTasks) {
+      refs.set(scopedProjectKey(pendingTask.environmentId, pendingTask.projectId), {
+        environmentId: pendingTask.environmentId,
+        projectId: pendingTask.projectId,
+      });
+    }
+    return [...refs.values()];
+  }, [
+    projectCollectionModel.activeScope.kind,
+    projectCollectionModel.visiblePendingTasks,
+    projectCollectionModel.visibleProjects,
+  ]);
+  const visibleProjectScopes = useMemo(() => {
+    if (selectedProjectRefsForList === null) return projectScopes;
+    const visibleProjectRefKeys = new Set(
+      selectedProjectRefsForList.map((projectRef) =>
+        scopedProjectKey(projectRef.environmentId, projectRef.projectId),
+      ),
+    );
+    return projectScopes.filter((scope) =>
+      scope.projectRefs.some((projectRef) =>
+        visibleProjectRefKeys.has(scopedProjectKey(projectRef.environmentId, projectRef.projectId)),
+      ),
+    );
+  }, [projectScopes, selectedProjectRefsForList]);
+  const selectedProjectScope =
+    projectCollectionModel.activeScope.kind === "project" && visibleProjectScopes.length === 1
+      ? visibleProjectScopes[0]!
+      : null;
   // This map reaches LegendList's extraData, which re-renders every row whenever it changes
   // identity; the hook keeps it stable.
   const {
@@ -291,10 +432,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     projects,
     environmentLabelsById,
     environmentIds: searchEnvironmentIds,
-    projectRefs: selectedProjectScope?.projectRefs ?? null,
+    projectRefs: selectedProjectRefsForList,
     query: props.searchQuery,
   });
-  const selectedProjectKey = selectedProjectScope?.key ?? null;
   const projectByKey = useMemo(() => {
     const map = new Map<string, EnvironmentProject>();
     for (const project of projects) {
@@ -306,7 +446,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const [noticeClearance, setNoticeClearance] = useState(0);
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
   const listActive = tabActive && props.visible;
-  const settledResetKey = `${options.selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${props.searchQuery.trim()}`;
+  const settledResetKey = `${options.selectedEnvironmentId ?? "all"}:${mobileProjectCollectionScopeKey(projectCollectionModel.activeScope)}:${props.searchQuery.trim()}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   const resetSelection = lastSettledResetKey !== settledResetKey;
   if (resetSelection) {
@@ -345,7 +485,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     resolveNewThreadProject,
   } = useThreadListProjectFolders({
     enabled: boringSidebarEnabled,
-    projectScopes,
+    projectScopes: visibleProjectScopes,
     threads: launchingThreads,
     filterScope: selectedProjectScope,
     collapsedKeys: collapsedProjectFolderKeys,
@@ -377,9 +517,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     olderSettledFailed,
   } = useThreadList({
     threads: launchingThreads,
-    pendingTasks,
+    pendingTasks: projectCollectionModel.visiblePendingTasks,
     environmentId: options.selectedEnvironmentId,
-    projectRefs: selectedProjectScope === null ? null : selectedProjectScope.projectRefs,
+    projectRefs: selectedProjectRefsForList,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     projectTitleByKey: searchProjectTitleByKey,
@@ -769,21 +909,38 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         accessibilityLabel: gt`Search threads`,
       }}
       filter={{
-        customized: options.selectedEnvironmentId !== null || selectedProjectKey !== null,
+        customized:
+          options.selectedEnvironmentId !== null ||
+          projectCollectionModel.activeScope.kind !== "all",
         items: buildHomeListFilterMenuItems(
           {
             environments,
             projects: projectFilterOptions,
             selectedEnvironmentId: options.selectedEnvironmentId,
             selectedProjectKey,
+            projectCollectionScope: projectCollectionModel.activeScope,
+            projectCollectionScopeOptions: projectCollectionModel.scopeOptions,
+            projectCollectionsAvailable: projectCollections.document !== null,
+            canManageProjectCollections: projectCollections.document !== null,
             onEnvironmentChange: setSelectedEnvironmentId,
             onProjectChange: setSelectedProjectKey,
             ...(visibleThreads.length > 0 && !selectionMode
               ? { onSelectThreads: () => startSelection() }
               : {}),
+            onProjectCollectionScopeChange: setProjectCollectionScope,
+            onManageProjectCollections: () => setProjectCollectionsOpen(true),
           },
           messages,
         ),
+      }}
+      collectionStrip={{
+        projectCollectionScope: projectCollectionModel.activeScope,
+        projectCollectionScopeOptions: projectCollectionModel.scopeOptions,
+        projectCollectionsAvailable: projectCollections.document !== null,
+        canManageProjectCollections: projectCollections.document !== null,
+        onProjectCollectionScopeChange: setProjectCollectionScope,
+        onManageProjectCollections: () => setProjectCollectionsOpen(true),
+        onStartNewProject: props.onStartNewProject,
       }}
       sidebar={{
         width: props.width,
@@ -815,8 +972,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 : threadSearch.failed
                   ? gt`Couldn't search thread messages`
                   : gt`No matching threads`
-              : selectedProjectScope !== null
-                ? gt`No threads in ${{ project: selectedProjectScope.title }}`
+              : projectCollectionModel.activeScope.kind !== "all"
+                ? gt`No threads in ${{ project: projectCollectionModel.activeScopeLabel }}`
                 : gt`No threads yet`}
       </Text>
       {showAddEnvironment ? (
@@ -831,6 +988,20 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         </View>
       ) : null}
     </View>
+  );
+  const collectionsModal = (
+    <Modal
+      animationType="slide"
+      onRequestClose={() => setProjectCollectionsOpen(false)}
+      presentationStyle="pageSheet"
+      visible={projectCollectionsOpen && projectCollections.document !== null}
+    >
+      <ProjectCollectionsSheet
+        onClose={() => setProjectCollectionsOpen(false)}
+        projects={projectCollectionModel.projects}
+        sync={projectCollections}
+      />
+    </Modal>
   );
 
   const recentSearchesOverlay = (
@@ -899,6 +1070,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             selectionBar={selectionBar}
           />
         </View>
+        {collectionsModal}
       </>
     );
   }
@@ -959,6 +1131,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         {recentSearchesOverlay}
       </View>
       {header}
+      {collectionsModal}
       <ThreadUndoNotice
         visible={props.visible}
         onOpenThread={props.onOpenThread}

@@ -19345,6 +19345,9 @@
   "d797fbfe831c7e34": "Abrir todos los entornos",
   "f8b3f2e302dc515d": "Ámbito de entornos",
   "6cecf6b05caea42f": "No hay entornos",
+  "2cc08647bf57a097": [
+    ["count", "plural", { "one": [["count"], " entorno"], "other": [["count"], " entornos"] }]
+  ],
   "51bac5d7ec223674": "Todos los entornos",
   "6a89b55580e58502": "Buscar entornos",
   "70443e30b2fc80c8": "Ámbito de checkouts",
@@ -23771,5 +23774,9 @@
   "db7510b9fd01d062": "Anulaciones",
   "4b0d04596075e4c8": "Todos los repositorios usan la cuenta predeterminada. Añade una anulación para usar otro inicio de sesión en un propietario o repositorio.",
   "1c62629150f90c20": "Todos los repositorios de este propietario",
-  "d474542c17ada902": "Añadir anulación"
+  "d474542c17ada902": "Añadir anulación",
+  "5c2036a9f7edfd15": "Iconos de la colección",
+  "11c8e04b5552878d": "Emojis de la colección",
+  "e3807efeed689895": "Elegir icono de la colección",
+  "583a483902ccc5c6": "Elige un icono y un color, o usa un emoji."
 }

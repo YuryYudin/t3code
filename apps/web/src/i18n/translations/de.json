@@ -19415,6 +19415,9 @@
   "d797fbfe831c7e34": "Alle Umgebungen öffnen",
   "f8b3f2e302dc515d": "Umgebungsbereich",
   "6cecf6b05caea42f": "Keine Umgebungen",
+  "2cc08647bf57a097": [
+    ["count", "plural", { "one": [["count"], " Umgebung"], "other": [["count"], " Umgebungen"] }]
+  ],
   "51bac5d7ec223674": "Alle Umgebungen",
   "6a89b55580e58502": "Umgebungen durchsuchen",
   "70443e30b2fc80c8": "Checkout-Bereich",
@@ -23842,5 +23845,9 @@
   "db7510b9fd01d062": "Überschreibungen",
   "4b0d04596075e4c8": "Jedes Repository verwendet das Standardkonto. Füge eine Überschreibung hinzu, um für einen Besitzer oder ein Repository eine andere Anmeldung zu verwenden.",
   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
-  "d474542c17ada902": "Überschreibung hinzufügen"
+  "d474542c17ada902": "Überschreibung hinzufügen",
+  "5c2036a9f7edfd15": "Sammlungssymbole",
+  "11c8e04b5552878d": "Sammlungs-Emojis",
+  "e3807efeed689895": "Sammlungssymbol auswählen",
+  "583a483902ccc5c6": "Wähle ein Symbol und eine Farbe oder verwende ein Emoji."
 }

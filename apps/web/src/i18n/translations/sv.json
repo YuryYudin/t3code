@@ -19236,6 +19236,9 @@
   "d797fbfe831c7e34": "Öppna alla miljöer",
   "f8b3f2e302dc515d": "Miljöomfång",
   "6cecf6b05caea42f": "Inga miljöer",
+  "2cc08647bf57a097": [
+    ["count", "plural", { "one": [["count"], " miljö"], "other": [["count"], " miljöer"] }]
+  ],
   "51bac5d7ec223674": "Alla miljöer",
   "6a89b55580e58502": "Sök miljöer",
   "70443e30b2fc80c8": "Utcheckningsomfång",
@@ -23604,5 +23607,9 @@
   "db7510b9fd01d062": "Åsidosättningar",
   "4b0d04596075e4c8": "Alla repon använder standardkontot. Lägg till en åsidosättning för att använda en annan inloggning för en ägare eller ett repo.",
   "1c62629150f90c20": "Alla repon som ägaren har",
-  "d474542c17ada902": "Lägg till åsidosättning"
+  "d474542c17ada902": "Lägg till åsidosättning",
+  "5c2036a9f7edfd15": "Samlingsikoner",
+  "11c8e04b5552878d": "Samlingsemojier",
+  "e3807efeed689895": "Välj samlingsikon",
+  "583a483902ccc5c6": "Välj en ikon och en färg, eller använd en emoji."
 }

@@ -20835,6 +20835,18 @@
   "d797fbfe831c7e34": "Otwórz wszystkie środowiska",
   "f8b3f2e302dc515d": "Zakres środowisk",
   "6cecf6b05caea42f": "Brak środowisk",
+  "2cc08647bf57a097": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " środowiska"],
+        "many": [["count"], " środowisk"],
+        "one": [["count"], " środowisko"],
+        "other": [["count"], " środowiska"]
+      }
+    ]
+  ],
   "51bac5d7ec223674": "Wszystkie środowiska",
   "6a89b55580e58502": "Szukaj środowisk",
   "70443e30b2fc80c8": "Zakres checkoutów",
@@ -25474,5 +25486,9 @@
   "db7510b9fd01d062": "Nadpisania",
   "4b0d04596075e4c8": "Każde repozytorium używa konta domyślnego. Dodaj nadpisanie, aby użyć innego loginu dla właściciela lub repozytorium.",
   "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
-  "d474542c17ada902": "Dodaj nadpisanie"
+  "d474542c17ada902": "Dodaj nadpisanie",
+  "5c2036a9f7edfd15": "Ikony kolekcji",
+  "11c8e04b5552878d": "Emoji kolekcji",
+  "e3807efeed689895": "Wybierz ikonę kolekcji",
+  "583a483902ccc5c6": "Wybierz ikonę i kolor albo użyj emoji."
 }

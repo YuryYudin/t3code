@@ -1,4 +1,5 @@
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
+import type { ProjectCollectionScope } from "@t3tools/client-runtime/state/project-collections";
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
@@ -9,6 +10,8 @@ import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachine
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import type { MessageResolver } from "../../i18n/messages";
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
+import type { MobileProjectCollectionsModel } from "./mobileProjectCollections";
+import { mobileProjectCollectionScopeKey } from "./mobileProjectCollections";
 
 export interface HomeListFilterMenuEnvironment {
   readonly environmentId: EnvironmentId;
@@ -50,9 +53,15 @@ export function buildHomeListFilterMenuItems(
     readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
     readonly selectedEnvironmentId: EnvironmentId | null;
     readonly selectedProjectKey: string | null;
+    readonly projectCollectionScope: ProjectCollectionScope;
+    readonly projectCollectionScopeOptions: MobileProjectCollectionsModel["scopeOptions"];
+    readonly projectCollectionsAvailable: boolean;
+    readonly canManageProjectCollections: boolean;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
     readonly onSelectThreads?: () => void;
+    readonly onProjectCollectionScopeChange: (scope: ProjectCollectionScope) => void;
+    readonly onManageProjectCollections: () => void;
   },
   resolve: MessageResolver = mSource,
 ): AppBarMenuItem[] {
@@ -88,6 +97,21 @@ export function buildHomeListFilterMenuItems(
     },
   ];
 
+  if (props.projectCollectionsAvailable) {
+    items.push({
+      id: "collections",
+      title: resolve(msg("Collections")),
+      items: props.projectCollectionScopeOptions.map((option) => ({
+        id: `collection:${mobileProjectCollectionScopeKey(option.scope)}`,
+        title: `${option.label} (${option.count})`,
+        selected:
+          mobileProjectCollectionScopeKey(option.scope) ===
+          mobileProjectCollectionScopeKey(props.projectCollectionScope),
+        onPress: () => props.onProjectCollectionScopeChange(option.scope),
+      })),
+    });
+  }
+
   if (props.projects.length > 0) {
     items.push({
       id: "project",
@@ -96,7 +120,8 @@ export function buildHomeListFilterMenuItems(
         {
           id: "project:all",
           title: resolve(msg("All projects")),
-          selected: props.selectedProjectKey === null,
+          subtitle: resolve(msg("Show threads from every project")),
+          selected: props.projectCollectionScope.kind === "all",
           onPress: () => props.onProjectChange(null),
         },
         ...props.projects.map((project) => ({
@@ -106,6 +131,14 @@ export function buildHomeListFilterMenuItems(
           onPress: () => props.onProjectChange(project.key),
         })),
       ],
+    });
+  }
+
+  if (props.canManageProjectCollections) {
+    items.push({
+      id: "manage-collections",
+      title: resolve(msg("Manage collections")),
+      onPress: props.onManageProjectCollections,
     });
   }
 

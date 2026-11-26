@@ -19122,6 +19122,13 @@
   "d797fbfe831c7e34": "Open all environments",
   "f8b3f2e302dc515d": "Environment scope",
   "6cecf6b05caea42f": "No environments",
+  "2cc08647bf57a097": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " environment"], "other": [["count"], " environments"] }
+    ]
+  ],
   "51bac5d7ec223674": "All environments",
   "6a89b55580e58502": "Search environments",
   "70443e30b2fc80c8": "Checkout scope",
@@ -23463,5 +23470,9 @@
   "db7510b9fd01d062": "Overrides",
   "4b0d04596075e4c8": "Every repository uses the default account. Add an override to use another login for one owner or repository.",
   "1c62629150f90c20": "All of this owner's repositories",
-  "d474542c17ada902": "Add override"
+  "d474542c17ada902": "Add override",
+  "5c2036a9f7edfd15": "Collection icons",
+  "11c8e04b5552878d": "Collection emojis",
+  "e3807efeed689895": "Choose collection icon",
+  "583a483902ccc5c6": "Pick an icon and color, or use an emoji."
 }

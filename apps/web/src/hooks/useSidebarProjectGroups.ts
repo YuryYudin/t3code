@@ -165,7 +165,7 @@ export function sortLogicalProjectsByRanks<
     .map(({ project }) => project);
 }
 
-export function useSidebarProjectGroups(excludedEnvironmentIds?: ReadonlySet<EnvironmentId>) {
+export function useSidebarProjectGroupSets(excludedEnvironmentIds?: ReadonlySet<EnvironmentId>) {
   const projects = useProjects();
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const sortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
@@ -186,16 +186,31 @@ export function useSidebarProjectGroups(excludedEnvironmentIds?: ReadonlySet<Env
   const labels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
-  const unsortedGroups = buildSidebarProjectSnapshots(
-    {
-      projects: sortOrder === "manual" ? orderedProjects : projects,
-      excludedEnvironmentIds,
-      groupScratchProjects: true,
-      settings: groupingSettings,
-      primaryEnvironmentId,
-      resolveEnvironmentLabel: (environmentId) => labels.get(environmentId) ?? null,
-    },
-    resolve,
-  );
-  return sortLogicalProjectsByRanks(unsortedGroups, ranks);
+  const buildGroups = (excluded?: ReadonlySet<EnvironmentId>) =>
+    sortLogicalProjectsByRanks(
+      buildSidebarProjectSnapshots(
+        {
+          projects: sortOrder === "manual" ? orderedProjects : projects,
+          excludedEnvironmentIds: excluded,
+          groupScratchProjects: true,
+          settings: groupingSettings,
+          primaryEnvironmentId,
+          resolveEnvironmentLabel: (environmentId) => labels.get(environmentId) ?? null,
+        },
+        resolve,
+      ),
+      ranks,
+    );
+  const allProjectGroups = buildGroups();
+  return {
+    allProjectGroups,
+    projectGroups:
+      excludedEnvironmentIds === undefined || excludedEnvironmentIds.size === 0
+        ? allProjectGroups
+        : buildGroups(excludedEnvironmentIds),
+  };
+}
+
+export function useSidebarProjectGroups(excludedEnvironmentIds?: ReadonlySet<EnvironmentId>) {
+  return useSidebarProjectGroupSets(excludedEnvironmentIds).projectGroups;
 }
