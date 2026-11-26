@@ -122,11 +122,16 @@ it("reopens and clears recent searches", async () => {
   await expect.element(recent).not.toBeInTheDocument();
 
   // Tabbing through the empty field leaves the threads in the Tab order.
-  page.getByRole("combobox", { name: "Projects" }).element().focus();
+  const scopePicker = page.getByRole("combobox", {
+    name: "Filter threads by collection or project",
+  });
+  scopePicker.element().focus();
+  await userEvent.tab({ shift: true });
+  await expect.element(page.getByRole("button", { name: "New thread" })).toHaveFocus();
   await userEvent.tab({ shift: true });
   await expect.element(search).toHaveFocus();
   await expect.element(threads).toHaveLength(2);
-  await userEvent.keyboard("{Tab}{Tab}{Tab}");
+  await userEvent.keyboard("{Tab}{Tab}{Tab}{Tab}");
   await expect.element(threads.first()).toHaveFocus();
 
   await search.click();
@@ -210,13 +215,19 @@ it("widens the header icon buttons' touch targets without covering each other", 
   await using _touch = { [Symbol.asyncDispose]: () => touch(false) };
   const { app } = await openSearchApp();
   await using _app = app;
-  const projectsLocator = page.getByRole("combobox", { name: "Projects" });
+  const projectsLocator = page.getByRole("combobox", {
+    name: "Filter threads by collection or project",
+  });
   await expect.element(projectsLocator).toBeVisible();
   const projects = projectsLocator.element();
   const newThread = page.getByRole("button", { name: "New thread" }).element();
   const hit = (x: number, y: number) => document.elementFromPoint(x, y)?.closest("button");
   const box = newThread.getBoundingClientRect();
-  expect(hit(box.left + box.width / 2, box.bottom + 8)).toBe(newThread);
+  // The fork puts New project right below New thread; each keeps its own taps.
+  expect(hit(box.left + box.width / 2, box.bottom + 3)).toBe(newThread);
+  const newProject = page.getByRole("button", { name: "New project", exact: true }).element();
+  const below = newProject.getBoundingClientRect();
+  expect(hit(below.left + below.width / 2, below.top + 1)).toBe(newProject);
   const edge = projects.getBoundingClientRect();
   expect(hit(edge.right - 2, edge.top + edge.height / 2)).toBe(projects);
 });

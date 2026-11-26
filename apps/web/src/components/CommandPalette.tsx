@@ -90,6 +90,8 @@ import {
   PinOffIcon,
   PlugIcon,
   ShipWheelIcon,
+
+  SquareArrowOutUpRightIcon,
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
@@ -213,6 +215,7 @@ import {
   isWindowsPlatform,
   newProjectId,
 } from "../lib/utils";
+import { useUiStateStore } from "../uiStateStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import {
   applyWslEnvironmentConfiguration,
@@ -229,6 +232,7 @@ import {
   buildLinkedThreadActionItems,
   buildCommandPaletteRows,
   enumerateCommandPaletteItems,
+  buildNewWindowActionItem,
   findHighlightedCommandPaletteItem,
   type CommandPaletteActionItem,
   type CommandPaletteOpenIntent,
@@ -612,6 +616,7 @@ function OpenCommandPaletteDialog(props: {
         messages,
       )
     : null;
+  const projectCollectionScope = useUiStateStore((store) => store.projectCollectionScope);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const activeThreadHasSubagents = useThreadHasSubagents(
     activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
@@ -2125,6 +2130,17 @@ function OpenCommandPaletteDialog(props: {
         queueWorkspaceFocusFromPalette(direction);
       },
     });
+  }
+
+  const newWindowActionItem = buildNewWindowActionItem(
+    {
+      scope: projectCollectionScope,
+      icon: <SquareArrowOutUpRightIcon className={ITEM_ICON_CLASS} />,
+    },
+    messages,
+  );
+  if (newWindowActionItem !== null) {
+    actionItems.push(newWindowActionItem);
   }
 
   actionItems.push({

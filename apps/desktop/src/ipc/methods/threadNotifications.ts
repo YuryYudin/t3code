@@ -1,8 +1,10 @@
 import { DesktopThreadNotification } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as DesktopThreadNotifications from "../../app/DesktopThreadNotifications.ts";
+import * as DesktopAppWindowRegistry from "../../window/DesktopAppWindowRegistry.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import * as Channels from "../channels.ts";
 
@@ -28,7 +30,14 @@ export const setReady = DesktopIpc.makeIpcMethod({
   channel: Channels.THREAD_NOTIFICATION_READY_CHANNEL,
   payload: Schema.Boolean,
   result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.threadNotifications.setReady")(function* (ready) {
-    yield* (yield* DesktopThreadNotifications.DesktopThreadNotifications).setRendererReady(ready);
+  handler: Effect.fn("desktop.ipc.threadNotifications.setReady")(function* (ready, event) {
+    if (event === undefined) return;
+    const windows = yield* DesktopAppWindowRegistry.DesktopAppWindowRegistry;
+    const sender = yield* windows.findBySender(event.sender.id);
+    if (Option.isNone(sender)) return;
+    yield* (yield* DesktopThreadNotifications.DesktopThreadNotifications).setRendererReady(
+      ready,
+      sender.value.window.webContents,
+    );
   }),
 });

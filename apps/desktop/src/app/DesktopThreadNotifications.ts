@@ -59,7 +59,10 @@ export class DesktopThreadNotifications extends Context.Service<
     readonly register: Effect.Effect<void, never, Scope.Scope>;
     readonly show: (input: DesktopThreadNotification) => Effect.Effect<boolean>;
     readonly close: (id: string) => Effect.Effect<void>;
-    readonly setRendererReady: (ready: boolean) => Effect.Effect<void>;
+    readonly setRendererReady: (
+      ready: boolean,
+      sender?: Electron.WebContents,
+    ) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/app/DesktopThreadNotifications") {}
 
@@ -77,28 +80,48 @@ const make = Effect.gen(function* () {
   let queued: DesktopThreadNotificationTarget | null = null;
   let delivered: { target: DesktopThreadNotificationTarget; atMs: number } | null = null;
   let listening: Electron.WebContents | null = null;
-  let detach: (() => void) | null = null;
+  const readyRenderers = new Map<Electron.WebContents, () => void>();
   let quitting = false;
 
-  const stopListening = () => {
-    detach?.();
-    detach = null;
-    listening = null;
+  const rendererIsLive = (contents: Electron.WebContents) =>
+    !contents.isDestroyed() && !contents.mainFrame.isDestroyed();
+  const removeRenderer = (contents: Electron.WebContents) => {
+    readyRenderers.get(contents)?.();
+    readyRenderers.delete(contents);
+    if (listening === contents) listening = null;
   };
-  // A renderer can die after send() but before it shows the thread and closes the notification, and
-  // recovery loads the home route. Redeliver only once, so a thread that crashes the renderer is not
-  // reopened forever.
-  const rendererGone = () => {
-    if (delivered && performance.now() - delivered.atMs < REDELIVERY_WINDOW_MS) {
+  // A renderer can die after send() but before it shows the thread and closes the notification.
+  // Redeliver only once, so a thread that crashes the renderer is not reopened forever.
+  const rendererGone = (contents: Electron.WebContents) => {
+    if (
+      listening === contents &&
+      delivered &&
+      performance.now() - delivered.atMs < REDELIVERY_WINDOW_MS
+    ) {
       queued ??= delivered.target;
     }
-    stopListening();
+    removeRenderer(contents);
   };
-  // A crashed renderer's frame is disposed before "render-process-gone" fires, and send() then
-  // drops the event without throwing.
-  const liveRenderer = () => {
-    if (listening && (listening.isDestroyed() || listening.mainFrame.isDestroyed())) {
-      rendererGone();
+  // A crashed renderer's frame is disposed before "render-process-gone" fires.
+  const liveRenderer = (): Electron.WebContents | null => {
+    if (listening && !rendererIsLive(listening)) rendererGone(listening);
+    if (listening) return listening;
+    listening = [...readyRenderers.keys()].find(rendererIsLive) ?? null;
+    if (!listening) return null;
+    if (pending.size > 0) {
+      send({
+        type: "restore",
+        notifications: Array.from(pending.values(), ({ input }) => ({
+          id: input.id,
+          tag: input.tag,
+          environmentId: input.environmentId,
+          threadId: input.threadId,
+          visitedAtMs: input.visitedAtMs,
+        })),
+      });
+      for (const entry of pending.values()) {
+        if (entry.state === "failed") sendFailure(entry);
+      }
     }
     return listening;
   };
@@ -118,10 +141,13 @@ const make = Effect.gen(function* () {
   };
   const send = (event: DesktopThreadNotificationEvent) =>
     listening?.send(THREAD_NOTIFICATION_EVENT_CHANNEL, event);
-  const reportFailure = (entry: PendingNotification) => {
-    if (pending.get(entry.input.tag) !== entry || !liveRenderer()) return;
+  const sendFailure = (entry: PendingNotification) => {
+    if (pending.get(entry.input.tag) !== entry) return;
     pending.delete(entry.input.tag);
     send({ type: "failed", notification: entry.input });
+  };
+  const reportFailure = (entry: PendingNotification) => {
+    if (liveRenderer()) sendFailure(entry);
   };
   const flush = () => {
     if (!queued || !liveRenderer()) return;
@@ -159,7 +185,7 @@ const make = Effect.gen(function* () {
       });
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
-          stopListening();
+          for (const contents of readyRenderers.keys()) removeRenderer(contents);
           // Timed-out notices stay in Action Center and carry their own restart destination.
           pending.clear();
         }),
@@ -224,46 +250,43 @@ const make = Effect.gen(function* () {
         if (!quitting) close(id);
       }),
     ),
-    setRendererReady: Effect.fn("DesktopThreadNotifications.setRendererReady")(function* (ready) {
+    setRendererReady: Effect.fn("DesktopThreadNotifications.setRendererReady")(function* (
+      ready,
+      sender,
+    ) {
+      const contents =
+        sender ??
+        Option.getOrUndefined(Option.map(yield* windows.main, (window) => window.webContents));
+      if (contents === undefined) return;
       if (!ready) {
-        stopListening();
+        removeRenderer(contents);
         return;
       }
-      const window = yield* windows.main;
-      if (Option.isNone(window) || window.value.webContents.isDestroyed()) return;
-      const contents = window.value.webContents;
-      if (contents !== listening) {
-        stopListening();
-        listening = contents;
-        if (pending.size > 0) {
-          send({
-            type: "restore",
-            notifications: Array.from(pending.values(), ({ input }) => ({
-              id: input.id,
-              tag: input.tag,
-              environmentId: input.environmentId,
-              threadId: input.threadId,
-              visitedAtMs: input.visitedAtMs,
-            })),
-          });
-          for (const entry of pending.values()) {
-            if (entry.state === "failed") reportFailure(entry);
-          }
-        }
+      if (!rendererIsLive(contents)) return;
+      if (!readyRenderers.has(contents)) {
         const onNavigation = (
           event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
         ) => {
-          if (event.isMainFrame && !event.isSameDocument) stopListening();
+          if (event.isMainFrame && !event.isSameDocument) removeRenderer(contents);
+        };
+        const onGone = () => {
+          rendererGone(contents);
+          flush();
+        };
+        const onDestroyed = () => {
+          removeRenderer(contents);
+          flush();
         };
         contents.on("did-start-navigation", onNavigation);
-        contents.on("render-process-gone", rendererGone);
-        contents.once("destroyed", stopListening);
-        detach = () => {
+        contents.on("render-process-gone", onGone);
+        contents.once("destroyed", onDestroyed);
+        readyRenderers.set(contents, () => {
           contents.removeListener("did-start-navigation", onNavigation);
-          contents.removeListener("render-process-gone", rendererGone);
-          contents.removeListener("destroyed", stopListening);
-        };
+          contents.removeListener("render-process-gone", onGone);
+          contents.removeListener("destroyed", onDestroyed);
+        });
       }
+      liveRenderer();
       flush();
     }),
   });

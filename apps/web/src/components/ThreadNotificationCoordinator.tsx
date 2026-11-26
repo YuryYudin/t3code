@@ -35,7 +35,6 @@ import {
 import { resolveThreadOpenRoute } from "../lib/sideChatPane";
 import { isWindowsPlatform, randomUUID } from "../lib/utils";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
-import { environmentSummaries, environmentUnreachableAtom } from "../state/presentation";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import {
@@ -60,14 +59,23 @@ import {
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
 import { hasUnseenPermissionDenial } from "@t3tools/client-runtime/state/thread-settled";
-import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
-  buildSidebarProjectSnapshots,
-  resolveSidebarProjectScope,
-} from "../sidebarProjectGrouping";
+  pickableProjectGroups,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
+import type { ProjectCollectionScope } from "@t3tools/client-runtime/state/project-collections";
+import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { useUiStateStore } from "../uiStateStore";
 import { environmentProjects } from "../state/projects";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import {
+  environmentPresentations,
+  environmentSummaries,
+  environmentUnreachableAtom,
+} from "../state/presentation";
+import { readProjectCollectionsDocument } from "../hooks/useProjectCollections";
+import { resolveProjectCollectionScopedProjectKeys } from "./Sidebar.logic";
+import { isAnnouncingWindow } from "../windowScope";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
@@ -649,13 +657,15 @@ export function startThreadNotifications(
         if (!state) return;
         // A run that ended on blocked tool calls alerts like a finished one, but asks for the user.
         const kind = hasUnseenPermissionDenial(state.thread) ? "input" : gateKind;
-        void getMessages().then((m) => {
-          if (watched.get(environmentId) !== entry) return;
-          const current = entry.previous.get(threadId);
-          if (current && visitedAtMs(current.thread) <= visitedAtMs(state.thread)) {
-            present(environmentId, state, kind, m);
-          }
-        });
+        void Promise.all([getMessages(), announcesHere(environmentId, state.thread)]).then(
+          ([m, announces]) => {
+            if (!announces || watched.get(environmentId) !== entry) return;
+            const current = entry.previous.get(threadId);
+            if (current && visitedAtMs(current.thread) <= visitedAtMs(state.thread)) {
+              present(environmentId, state, kind, m);
+            }
+          },
+        );
       }),
     };
     let threads: ReadonlyArray<OrchestrationV2ThreadShell> | null = null;
@@ -765,13 +775,12 @@ export function startThreadNotifications(
     };
   };
 
-  const syncSidebarScope = () => {
-    const { sidebarExcludedEnvironmentIds, sidebarProjectScopeKeys } = useUiStateStore.getState();
-    excludedEnvironmentIds = new Set(sidebarExcludedEnvironmentIds);
+  const readProjectGroups = () => {
     const settings = selectProjectGroupingSettings(getClientSettings());
+    const projects = registry.get(environmentProjects.projectsAtom);
     const groups = buildSidebarProjectSnapshots(
       {
-        projects: registry.get(environmentProjects.projectsAtom),
+        projects,
         settings,
         excludedEnvironmentIds,
         groupScratchProjects: true,
@@ -780,18 +789,44 @@ export function startThreadNotifications(
       },
       mSource,
     );
-    const scope = resolveSidebarProjectScope({
-      groups,
-      keys: sidebarProjectScopeKeys,
-      settings,
+    return { projects, groups };
+  };
+  const collectionScopedProjectKeys = (
+    scope: ProjectCollectionScope,
+    { projects, groups }: ReturnType<typeof readProjectGroups>,
+  ) => {
+    const keys = resolveProjectCollectionScopedProjectKeys({
+      document: readProjectCollectionsDocument(registry),
+      groups: pickableProjectGroups(groups),
+      projects,
+      scope,
     });
-    scopedProjectKeys = scope.scopedProjectKeys;
+    // The sidebar shows all visible projects when the selected project is absent.
+    return scope.kind === "project" && keys?.size === 0 ? null : keys;
+  };
+  const syncSidebarScope = () => {
+    const { sidebarExcludedEnvironmentIds, projectCollectionScope } = useUiStateStore.getState();
+    excludedEnvironmentIds = new Set(sidebarExcludedEnvironmentIds);
+    scopedProjectKeys = collectionScopedProjectKeys(projectCollectionScope, readProjectGroups());
     closeHiddenPending();
+  };
+  // Desktop windows each run this coordinator; the one the user would look at announces a thread.
+  const announcesHere = async (environmentId: EnvironmentId, thread: EnvironmentThreadShell) => {
+    const windows = await window.desktopBridge?.listAppWindows?.().catch(() => undefined);
+    if (windows === undefined || windows.length < 2) return true;
+    const projectGroups = readProjectGroups();
+    const projectKey = `${environmentId}:${thread.projectId}`;
+    return isAnnouncingWindow(windows, (scope) => {
+      const keys = collectionScopedProjectKeys(scope, projectGroups);
+      return keys === null || keys.has(projectKey);
+    });
   };
   const unsubscribeSidebarScope = useUiStateStore.subscribe((state, previous) => {
     if (
-      state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys ||
-      state.sidebarExcludedEnvironmentIds !== previous.sidebarExcludedEnvironmentIds
+      state.sidebarExcludedEnvironmentIds !== previous.sidebarExcludedEnvironmentIds ||
+      state.projectCollectionScope !== previous.projectCollectionScope ||
+      state.projectCollectionsPreferredReferenceEnvironmentId !==
+        previous.projectCollectionsPreferredReferenceEnvironmentId
     ) {
       syncSidebarScope();
     }
@@ -799,6 +834,8 @@ export function startThreadNotifications(
   const unsubscribeProjects = [
     registry.subscribe(environmentProjects.projectsAtom, syncSidebarScope),
     registry.subscribe(primaryEnvironmentIdAtom, syncSidebarScope),
+    // Collections are saved in server settings, which arrive with each environment's config.
+    registry.subscribe(environmentPresentations.presentationsAtom, syncSidebarScope),
   ];
   const onSettings = () => {
     // A failed read leaves the default mode off. Only saved settings can withdraw retained toasts.

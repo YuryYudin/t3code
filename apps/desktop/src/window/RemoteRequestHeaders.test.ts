@@ -141,4 +141,17 @@ describe("RemoteRequestHeaders", () => {
       }),
     );
   });
+
+  it("strips for every listed app window and still skips other webContents", () => {
+    const policy = { ...packagedPolicy, appWebContentsIds: new Set([42, 77]) };
+    const request = (webContentsId: number) => ({
+      url: "https://remote.example.com/api/test",
+      webContentsId,
+      frame: { parent: null },
+      requestHeaders: { Origin: "t3code://app", "Sec-Fetch-Site": "cross-site" },
+    });
+
+    assert.deepEqual(rewriteMainWindowRequestHeaders(policy, request(77)), {});
+    assert.isUndefined(rewriteMainWindowRequestHeaders(policy, request(99)));
+  });
 });

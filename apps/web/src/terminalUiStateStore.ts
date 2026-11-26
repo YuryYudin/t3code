@@ -3,6 +3,13 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { createTabMergedStorage } from "./lib/storage";
+
+import {
+  createForeignStateHandler,
+  mergeForeignRecord,
+  subscribeStorageKey,
+  type ForeignStateSync,
+} from "./lib/crossWindowStorage";
 import {
   DEFAULT_THREAD_TERMINAL_HEIGHT,
   DEFAULT_THREAD_TERMINAL_ID,
@@ -858,4 +865,40 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
       }),
     },
   ),
+);
+
+interface TerminalUiPersistedState {
+  terminalUiStateByThreadKey: Record<string, ThreadTerminalUiState>;
+}
+
+/**
+ * Exported for tests: build a handler with {@link createForeignStateHandler} to
+ * fold a foreign window's write into this window without a DOM.
+ */
+export const foreignTerminalUiStateSync: ForeignStateSync<TerminalUiPersistedState> = {
+  snapshot: () => ({
+    terminalUiStateByThreadKey: useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
+  }),
+  parse: (raw) => {
+    const parsed = raw === null ? null : (JSON.parse(raw) as { state?: unknown; version?: number });
+    return {
+      terminalUiStateByThreadKey:
+        migratePersistedTerminalUiStateStoreState(parsed?.state ?? null, parsed?.version ?? 0)
+          .terminalUiStateByThreadKey ?? {},
+    };
+  },
+  merge: ({ local, incoming, baseline }) => {
+    const terminalUiStateByThreadKey = mergeForeignRecord(
+      local.terminalUiStateByThreadKey,
+      incoming.terminalUiStateByThreadKey,
+      baseline.terminalUiStateByThreadKey,
+    );
+    return terminalUiStateByThreadKey === null ? null : { terminalUiStateByThreadKey };
+  },
+  apply: (merged) => useTerminalUiStateStore.setState(merged),
+};
+
+subscribeStorageKey(
+  TERMINAL_UI_STATE_STORAGE_KEY,
+  createForeignStateHandler(foreignTerminalUiStateSync),
 );

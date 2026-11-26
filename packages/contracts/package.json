@@ -42,6 +42,7 @@
     "./issue": "./src/issue.ts",
     "./keybindings": "./src/keybindings.ts",
     "./managedPolicy": "./src/managedPolicy.ts",
+    "./maintenanceCommand": "./src/maintenanceCommand.ts",
     "./mcpApps": "./src/mcpApps.ts",
     "./milestones": "./src/milestones.ts",
     "./model": "./src/model.ts",

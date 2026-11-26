@@ -116,10 +116,8 @@ import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
 import {
   homeProjectDisplayNamesByKey,
   homeProjectIconFallbacksByKey,
-  findHomeProjectScope,
   type HomeProjectScope,
   type HomeProjectSortOrder,
-  sortHomeProjectScopes,
 } from "./homeThreadList";
 import { createSwipeRowActivation } from "./swipe-row-activation";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-swipe-actions";
@@ -140,6 +138,12 @@ import {
 } from "../threads/ThreadListSelectionBar";
 
 interface HomeScreenProps {
+  readonly projectFilterOptions: ReadonlyArray<{
+    readonly key: string;
+    readonly label: string;
+    readonly offline: boolean;
+  }>;
+  readonly projectRefs: HomeProjectScope["projectRefs"] | null;
   /** Whether this list is the one on screen; see `useHomeRouteVisible`. */
   readonly visible: boolean;
   readonly selection: ThreadSelectionState;
@@ -442,10 +446,9 @@ export function HomeScreen(props: HomeScreenProps) {
 
   const projectScopeKey = props.selectedProjectKey;
   // An archived project's filter reads as all projects, matching the filter menu.
-  const scopedProjectGroup = findHomeProjectScope(
-    pickableProjectGroups(projectScopes),
-    projectScopeKey,
-  );
+  const pickableScopes = pickableProjectGroups(projectScopes);
+  const scopedProjectGroup =
+    projectScopeKey !== null && pickableScopes.length === 1 ? pickableScopes[0]! : null;
   const projectDisplayNameByKey = useMemo(
     () => homeProjectDisplayNamesByKey(projects, projectScopes),
     [projects, projectScopes],
@@ -462,7 +465,7 @@ export function HomeScreen(props: HomeScreenProps) {
     projectDisplayNameByKey,
     environmentLabelsById,
     environmentIds: searchEnvironmentIds,
-    projectRefs: scopedProjectGroup?.projectRefs ?? null,
+    projectRefs: props.projectRefs,
     query: props.searchQuery,
     selectedThreadKey,
   });
@@ -1036,18 +1039,7 @@ export function HomeScreen(props: HomeScreenProps) {
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
           environments={props.environments}
-          projects={pickableProjectGroups(
-            sortHomeProjectScopes({
-              scopes: projectScopes,
-              threads: props.threads,
-              pendingTasks: [],
-              projectSortOrder: "updated_at",
-            }),
-          ).map((scope) => ({
-            key: scope.key,
-            label: scope.title,
-            offline: scope.offline,
-          }))}
+          projects={props.projectFilterOptions}
           selectedEnvironmentId={props.selectedEnvironmentId}
           selectedProjectKey={props.selectedProjectKey}
           onEnvironmentChange={props.onEnvironmentChange}

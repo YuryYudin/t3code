@@ -16,6 +16,12 @@ export interface SidebarRouteReveal {
   pendingKey: string | null;
   // A draft's first send names its thread without navigating; the user is not looking for it.
   pendingInPlace?: boolean;
+  // The project a reveal listed beside the collection filter, kept across those remounts.
+  revealedProjectKey?: string | null;
+}
+
+export function rememberRevealedProject(reveal: SidebarRouteReveal, key: string | null): void {
+  reveal.revealedProjectKey = key;
 }
 
 function pendingSidebarRouteReveal(

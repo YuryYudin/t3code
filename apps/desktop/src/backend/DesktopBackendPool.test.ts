@@ -260,9 +260,12 @@ function layerPool(
           relaunch: () => options.onRelaunch ?? Effect.die("unexpected relaunch"),
         }),
         Layer.succeed(DesktopWindow.DesktopWindow, {
+          create: () => Effect.die("unexpected window create"),
           createMain: Effect.die("unexpected window create"),
+          setWindowScope: () => Effect.die("unexpected window scope update"),
           ensureMain: Effect.die("unexpected window ensure"),
           revealOrCreateMain: Effect.die("unexpected window reveal"),
+          revealAppWindow: () => Effect.die("unexpected window reveal"),
           activate: Effect.die("unexpected window activate"),
           createMainIfBackendReady: Effect.die("unexpected window create"),
           showConnectingSplash: Effect.void,
@@ -280,6 +283,7 @@ function layerPool(
           workingThreadPopout: Effect.succeedNone,
           runMainContentsCommand:
             options.onMainContentsCommand ?? (() => Effect.die("unexpected main contents command")),
+          runFocusedContentsCommand: () => Effect.die("unexpected focused contents command"),
           syncAppearance: Effect.void,
         } satisfies DesktopWindow.DesktopWindow["Service"]),
       ),

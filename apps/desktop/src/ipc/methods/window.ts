@@ -3,7 +3,10 @@ import {
   DesktopAppBrandingSchema,
   DesktopEnvironmentBootstrapSchema,
   DesktopMediaReadSchema,
+  DesktopAppWindowPresenceSchema,
+  DesktopOpenWindowInputSchema,
   DesktopThemeSchema,
+  DesktopWindowScopeSchema,
   PickedThemeFileSchema,
   PickFolderOptionsSchema,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
@@ -46,7 +49,6 @@ import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as ElectronTheme from "../../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as WslImagePaste from "../../window/WslImagePaste.ts";
-import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
@@ -55,12 +57,43 @@ import { m } from "../../i18n/messages.ts";
 import { pickCustomFrontend } from "../../window/DesktopFrontendPicker.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
+import * as DesktopAppWindowRegistry from "../../window/DesktopAppWindowRegistry.ts";
+import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import {
   extractDistroFromUncPath,
   resolveWslPickFolderDefaultPath,
   wslUncPathToLinuxPath,
 } from "../../wsl/wslPathParsing.ts";
 
+/**
+ * The window a renderer request came from. Falls back to the focused (or most
+ * recently focused) app window for callers that reach these methods without an
+ * event, so dialogs and menus still attach to something the user can see.
+ */
+const resolveCallingWindow = Effect.fn("DesktopWindow.resolveCallingWindow")(function* (
+  event?: DesktopIpc.DesktopIpcInvokeEvent | DesktopIpc.DesktopIpcSyncEvent,
+) {
+  const appWindows = yield* DesktopAppWindowRegistry.DesktopAppWindowRegistry;
+  const sender =
+    event === undefined
+      ? Option.none<DesktopAppWindowRegistry.DesktopAppWindowRecord>()
+      : yield* appWindows.findBySender(event.sender.id);
+  const record = Option.isSome(sender) ? sender : yield* appWindows.focusedOrRecent;
+  return Option.map(record, (value) => value.window);
+});
+
+/** The app window whose own page sent the request; none for guests, pop-outs and other pages. */
+const senderAppWindow = Effect.fn("DesktopWindow.senderAppWindow")(function* (
+  event?: DesktopIpc.DesktopIpcInvokeEvent | DesktopIpc.DesktopIpcSyncEvent,
+) {
+  if (event === undefined) return Option.none<Electron.BrowserWindow>();
+  const appWindows = yield* DesktopAppWindowRegistry.DesktopAppWindowRegistry;
+  const sender = yield* appWindows.findBySender(event.sender.id);
+  return Option.filter(
+    Option.map(sender, (record) => record.window),
+    (window) => !window.isDestroyed(),
+  );
+});
 function toWebSocketBaseUrl(httpBaseUrl: URL): string {
   const url = new URL(httpBaseUrl.href);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -180,9 +213,8 @@ export const getPreferredSystemLanguages = DesktopIpc.makeSyncIpcMethod({
 export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL,
   result: Schema.Boolean,
-  handler: Effect.fn("desktop.ipc.window.getWindowFullscreenState")(function* () {
-    const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const window = yield* electronWindow.currentMainOrFirst;
+  handler: Effect.fn("desktop.ipc.window.getWindowFullscreenState")(function* (event) {
+    const window = yield* resolveCallingWindow(event);
     return Option.isSome(window) && window.value.isFullScreen();
   }),
 });
@@ -299,9 +331,8 @@ export const pickFolder = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PICK_FOLDER_CHANNEL,
   payload: Schema.UndefinedOr(PickFolderOptionsSchema),
   result: Schema.NullOr(Schema.String),
-  handler: Effect.fn("desktop.ipc.window.pickFolder")(function* (options) {
+  handler: Effect.fn("desktop.ipc.window.pickFolder")(function* (options, event) {
     const dialog = yield* ElectronDialog.ElectronDialog;
-    const electronWindow = yield* ElectronWindow.ElectronWindow;
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
@@ -336,7 +367,7 @@ export const pickFolder = DesktopIpc.makeIpcMethod({
         )
       : environment.resolvePickFolderDefaultPath(options);
     const selectedPath = yield* dialog.pickFolder({
-      owner: yield* electronWindow.focusedMainOrFirst,
+      owner: yield* resolveCallingWindow(event),
       defaultPath,
     });
     if (Option.isNone(selectedPath)) {
@@ -379,15 +410,14 @@ export const pickProjectFavicon = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PICK_PROJECT_FAVICON_CHANNEL,
   payload: Schema.UndefinedOr(Schema.String),
   result: Schema.NullOr(Schema.String),
-  handler: Effect.fn("desktop.ipc.window.pickProjectFavicon")(function* (initialPath) {
+  handler: Effect.fn("desktop.ipc.window.pickProjectFavicon")(function* (initialPath, event) {
     const dialog = yield* ElectronDialog.ElectronDialog;
-    const electronWindow = yield* ElectronWindow.ElectronWindow;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     if (!(yield* appSettings.get).localEnvironmentEnabled) {
       return null;
     }
     const paths = yield* dialog.pickFiles({
-      owner: yield* electronWindow.focusedMainOrFirst,
+      owner: yield* resolveCallingWindow(event),
       defaultPath: Option.fromNullishOr(initialPath),
       multiple: false,
       filters: [
@@ -418,6 +448,51 @@ export const openExternal = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.openExternal")(function* (url) {
     const shell = yield* ElectronShell.ElectronShell;
     return yield* shell.openExternal(url);
+  }),
+});
+
+export const openWindow = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.OPEN_WINDOW_CHANNEL,
+  payload: DesktopOpenWindowInputSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.openWindow")(function* (input) {
+    const desktopWindow = yield* DesktopWindow.DesktopWindow;
+    yield* desktopWindow.create(input);
+  }),
+});
+
+/**
+ * The renderer reports its collection scope whenever the user changes it, so
+ * the main process can restore each window with the scope it was showing.
+ */
+export const setWindowScope = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SET_WINDOW_SCOPE_CHANNEL,
+  payload: DesktopWindowScopeSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.setWindowScope")(function* (scope, event) {
+    if (event === undefined) return;
+    const appWindows = yield* DesktopAppWindowRegistry.DesktopAppWindowRegistry;
+    const record = yield* appWindows.findBySender(event.sender.id);
+    if (Option.isNone(record)) return;
+    // Goes through DesktopWindow so the scope lands in both the registry and
+    // the window's restore record.
+    const desktopWindow = yield* DesktopWindow.DesktopWindow;
+    yield* desktopWindow.setWindowScope(record.value.window, scope);
+  }),
+});
+
+export const listAppWindows = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LIST_APP_WINDOWS_CHANNEL,
+  payload: Schema.Undefined,
+  result: Schema.Array(DesktopAppWindowPresenceSchema),
+  handler: Effect.fn("desktop.ipc.window.listAppWindows")(function* (_input, event) {
+    const appWindows = yield* DesktopAppWindowRegistry.DesktopAppWindowRegistry;
+    return (yield* appWindows.all).map((record) => ({
+      self: record.window.webContents.id === event?.sender.id,
+      focused: record.window.isFocused(),
+      focusOrder: record.focusOrder,
+      scope: record.scope,
+    }));
   }),
 });
 
@@ -565,22 +640,17 @@ export const pasteAsText = DesktopIpc.makeIpcMethod({
   payload: Schema.UndefinedOr(Schema.String),
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.window.pasteAsText")(function* (threadPopoutName, event) {
-    const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const window = yield* electronWindow.main;
-    if (
-      event === undefined ||
-      Option.isNone(window) ||
-      window.value.isDestroyed() ||
-      window.value.webContents.id !== event.sender.id
-    ) {
-      return;
-    }
-    // The app prepared one window for this paste: the main window, or the pop-out it names. The
+    if (event === undefined) return;
+    const appWindows = yield* DesktopAppWindowRegistry.DesktopAppWindowRegistry;
+    const sender = yield* appWindows.findBySender(event.sender.id);
+    if (Option.isNone(sender) || sender.value.window.isDestroyed()) return;
+    const window = sender.value.window;
+    // The app prepared one window for this paste: its own app window, or the pop-out it names. The
     // keyboard can move while the request is on its way, and another window is not prepared.
     const target =
       threadPopoutName === undefined
-        ? window
-        : yield* (yield* DesktopWindow.DesktopWindow).threadPopout(threadPopoutName);
+        ? Option.some(window)
+        : yield* (yield* DesktopWindow.DesktopWindow).threadPopout(window, threadPopoutName);
     const focused = Electron.webContents.getFocusedWebContents();
     if (
       focused &&
@@ -598,17 +668,10 @@ export const revealWindow = DesktopIpc.makeIpcMethod({
   payload: Schema.Undefined,
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.window.revealWindow")(function* (_input, event) {
-    const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const window = yield* electronWindow.main;
-    if (
-      event === undefined ||
-      Option.isNone(window) ||
-      window.value.webContents.id !== event.sender.id
-    ) {
-      return;
-    }
-    // Unlike a plain reveal, this waits for the first paint of a window that is still loading.
-    yield* (yield* DesktopWindow.DesktopWindow).activate;
+    const window = yield* senderAppWindow(event);
+    if (Option.isNone(window)) return;
+    // Wait for the first paint when this app window is still loading.
+    yield* (yield* DesktopWindow.DesktopWindow).revealAppWindow(window.value);
   }),
 });
 
@@ -628,8 +691,10 @@ export const allowThreadPopout = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL,
   payload: Schema.String,
   result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.window.allowThreadPopout")(function* (name) {
-    yield* (yield* DesktopWindow.DesktopWindow).allowThreadPopout(name);
+  handler: Effect.fn("desktop.ipc.window.allowThreadPopout")(function* (name, event) {
+    const window = yield* resolveCallingWindow(event);
+    if (Option.isNone(window)) return;
+    yield* (yield* DesktopWindow.DesktopWindow).allowThreadPopout(window.value, name);
   }),
 });
 
@@ -637,8 +702,10 @@ export const revealThreadPopout = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL,
   payload: Schema.String,
   result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.window.revealThreadPopout")(function* (name) {
-    yield* (yield* DesktopWindow.DesktopWindow).revealThreadPopout(name);
+  handler: Effect.fn("desktop.ipc.window.revealThreadPopout")(function* (name, event) {
+    const window = yield* resolveCallingWindow(event);
+    if (Option.isNone(window)) return;
+    yield* (yield* DesktopWindow.DesktopWindow).revealThreadPopout(window.value, name);
   }),
 });
 
@@ -660,24 +727,16 @@ const htmlFullscreenState = (window: Electron.BrowserWindow) => {
   return state;
 };
 
-// The main window keeps HTML fullscreen inside itself so preview guests stay in their webview,
+// An app window keeps HTML fullscreen inside itself so preview guests stay in their webview,
 // so the app's own fullscreen elements, such as chat videos, take the screen here.
 export const syncHtmlFullscreen = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.SYNC_HTML_FULLSCREEN_CHANNEL,
   payload: Schema.Boolean,
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.window.syncHtmlFullscreen")(function* (fullscreen, event) {
-    const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const main = yield* electronWindow.main;
-    if (
-      event === undefined ||
-      Option.isNone(main) ||
-      main.value.isDestroyed() ||
-      main.value.webContents.id !== event.sender.id
-    ) {
-      return;
-    }
-    const window = main.value;
+    const sender = yield* senderAppWindow(event);
+    if (Option.isNone(sender)) return;
+    const window = sender.value;
     const state = htmlFullscreenState(window);
     if (fullscreen) {
       // macOS reports fullscreen until its exit animation ends, and Electron queues the re-entry.
@@ -698,9 +757,8 @@ export const pickThemeFiles = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PICK_THEME_FILES_CHANNEL,
   payload: Schema.Undefined,
   result: Schema.NullOr(Schema.Array(PickedThemeFileSchema)),
-  handler: Effect.fn("desktop.ipc.window.pickThemeFiles")(function* () {
+  handler: Effect.fn("desktop.ipc.window.pickThemeFiles")(function* (_input, event) {
     const dialog = yield* ElectronDialog.ElectronDialog;
-    const electronWindow = yield* ElectronWindow.ElectronWindow;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const extensionsDir = path.join(yield* HostProcess.HomeDirectory, ".vscode", "extensions");
@@ -708,7 +766,7 @@ export const pickThemeFiles = DesktopIpc.makeIpcMethod({
       .exists(extensionsDir)
       .pipe(Effect.orElseSucceed(() => false));
     const paths = yield* dialog.pickFiles({
-      owner: yield* electronWindow.focusedMainOrFirst,
+      owner: yield* resolveCallingWindow(event),
       defaultPath: defaultPath ? Option.some(extensionsDir) : Option.none(),
       filters: [{ name: "JSON", extensions: ["json"] }],
       multiple: true,

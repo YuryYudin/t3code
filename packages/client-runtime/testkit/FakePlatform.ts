@@ -6,6 +6,7 @@ import type {
   OrchestrationV2ThreadDetailSnapshot,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -136,7 +137,7 @@ export interface InMemoryStorage {
       ) => Effect.Effect<void, ConnectionAttemptError>)
     | undefined;
   /** Build Effect layers backed by this storage (can be called again to simulate app restart!). */
-  readonly makeLayer: () => InMemoryStorageLayer;
+  readonly makeLayer: (targetChanges?: Stream.Stream<void>) => InMemoryStorageLayer;
 }
 
 const threadKey = (environmentId: EnvironmentId, threadId: ThreadId) =>
@@ -212,7 +213,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
     ownedDataCleared,
     counters,
     prRoutingPermissions: [],
-    makeLayer: () => {
+    makeLayer: (targetChanges) => {
       const targetStore = Layer.succeed(
         Persistence.ConnectionTargetStore,
         Persistence.ConnectionTargetStore.of({
@@ -230,6 +231,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
           listLastConnectedRoutes: Effect.sync(
             () => new Map<EnvironmentId, string>(lastConnectedRoutes),
           ),
+          ...(targetChanges === undefined ? {} : { changes: targetChanges }),
         }),
       );
 
@@ -589,6 +591,8 @@ export interface FakePlatform {
   /** Crash the active connectivity change stream with a defect to verify self-healing resubscription. */
   readonly crashConnectivityStream: () => Effect.Effect<void>;
   readonly emitWakeup: (wakeup: ConnectionWakeups.ConnectionWakeup) => Effect.Effect<void>;
+  /** Announces that another client changed the shared connection catalog. */
+  readonly emitConnectionCatalogChange: Effect.Effect<void>;
   readonly setPlatformRegistrations: (
     registrations: ReadonlyArray<PlatformConnectionRegistration>,
   ) => Effect.Effect<void>;
@@ -665,6 +669,7 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
     { readonly _tag: "status"; readonly status: NetworkStatus } | { readonly _tag: "crash" }
   >();
   const wakeupsPubSub = yield* PubSub.unbounded<ConnectionWakeups.ConnectionWakeup>();
+  const connectionCatalogChanges = yield* PubSub.unbounded<Deferred.Deferred<void>>();
   const platformRegistrationsRef = yield* SubscriptionRef.make<
     ReadonlyArray<PlatformConnectionRegistration>
   >(options.initialPlatformRegistrations ?? []);
@@ -725,7 +730,16 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
 
   const makeLayer: FakePlatform["makeLayer"] = () =>
     Layer.mergeAll(
-      storage.makeLayer(),
+      storage.makeLayer(
+        Stream.fromPubSub(connectionCatalogChanges).pipe(
+          Stream.flatMap((done) =>
+            Stream.concat(
+              Stream.succeed(undefined),
+              Stream.fromEffect(Deferred.succeed(done, undefined)).pipe(Stream.drain),
+            ),
+          ),
+        ),
+      ),
       Connectivity.layer({
         status: SubscriptionRef.get(networkRef),
         changes: Stream.fromPubSub(connectivityEvents).pipe(
@@ -815,6 +829,11 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
     }),
     crashConnectivityStream: () => PubSub.publish(connectivityEvents, { _tag: "crash" }),
     emitWakeup: (wakeup) => PubSub.publish(wakeupsPubSub, wakeup),
+    emitConnectionCatalogChange: Effect.gen(function* () {
+      const done = yield* Deferred.make<void>();
+      yield* PubSub.publish(connectionCatalogChanges, done);
+      yield* Deferred.await(done);
+    }),
     setPlatformRegistrations: (registrations) =>
       SubscriptionRef.set(platformRegistrationsRef, registrations),
     signInCloud: (accountId, clerkToken = fakeClerkToken(accountId)) => {

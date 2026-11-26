@@ -1,11 +1,17 @@
 import { ThreadSwipePreferences } from "@t3tools/client-runtime/state/thread-list";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId as EnvironmentIdSchema,
+  type EnvironmentId,
+  ProjectId,
+} from "@t3tools/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import {
   type DiffColorScheme,
+  MAX_PROJECT_COLLECTION_PROJECT_KEY_LENGTH,
+  ProjectCollectionId as ProjectCollectionIdSchema,
   type SidebarProjectGroupingMode,
   ToolCallVisibility,
 } from "@t3tools/contracts/settings";
@@ -27,6 +33,10 @@ import {
   HostPressureDismissal,
   type HostPressureDismissals,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
+import {
+  ALL_PROJECTS_COLLECTION_SCOPE,
+  type ProjectCollectionScope,
+} from "@t3tools/client-runtime/state/project-collections";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
@@ -63,7 +73,7 @@ export const IssueSavedView = Schema.Struct({
     Schema.Struct({ login: Schema.String, name: Schema.NullOr(Schema.String) }),
   ),
   projectId: Schema.optional(ProjectId),
-  projectEnvironmentId: Schema.optional(EnvironmentId),
+  projectEnvironmentId: Schema.optional(EnvironmentIdSchema),
 });
 export type IssueSavedView = typeof IssueSavedView.Type;
 const isIssueSavedView = Schema.is(IssueSavedView);
@@ -71,7 +81,7 @@ const isHostPressureDismissal = Schema.is(HostPressureDismissal);
 const isReviewPromptHistory = Schema.is(ReviewPromptHistory);
 
 const ThreadListFilters = Schema.Struct({
-  environmentId: Schema.NullOr(EnvironmentId),
+  environmentId: Schema.NullOr(EnvironmentIdSchema),
   projectKey: Schema.NullOr(Schema.String),
 });
 export type ThreadListFilters = typeof ThreadListFilters.Type;
@@ -211,6 +221,9 @@ export interface Preferences {
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
   /** When `threadRowLayout` was last set here or by an agent; only newer agent sets apply. */
   readonly threadRowLayoutSetAt?: string;
+  readonly sidebarThreadGroupTint?: boolean;
+  readonly projectCollectionScope?: ProjectCollectionScope;
+  readonly projectCollectionsPreferredReferenceEnvironmentId?: EnvironmentId | null;
   readonly workingShelfEnabled?: boolean;
   readonly boringSidebarEnabled?: boolean;
   readonly foldBackgroundUpdates?: boolean;
@@ -288,6 +301,44 @@ const isReadAloudSettings = Schema.is(ReadAloudSettings);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
+const isEnvironmentId = Schema.is(EnvironmentIdSchema);
+const isProjectCollectionId = Schema.is(ProjectCollectionIdSchema);
+
+function isPersistedEnvironmentId(value: unknown): value is EnvironmentId {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.trim() === value &&
+    isEnvironmentId(value)
+  );
+}
+
+function sanitizeProjectCollectionScope(value: unknown): ProjectCollectionScope {
+  if (typeof value !== "object" || value === null || !("kind" in value)) {
+    return ALL_PROJECTS_COLLECTION_SCOPE;
+  }
+  if (value.kind === "all") return ALL_PROJECTS_COLLECTION_SCOPE;
+  if (value.kind === "unfiled") return { kind: "unfiled" };
+  if (value.kind === "collection" && "collectionId" in value) {
+    const collectionId =
+      typeof value.collectionId === "string" ? value.collectionId.toLowerCase() : null;
+    if (isProjectCollectionId(collectionId)) {
+      return { kind: "collection", collectionId };
+    }
+  }
+  if (
+    value.kind === "project" &&
+    "projectKey" in value &&
+    typeof value.projectKey === "string" &&
+    value.projectKey.trim().length > 0 &&
+    value.projectKey.trim() === value.projectKey &&
+    value.projectKey.length <= MAX_PROJECT_COLLECTION_PROJECT_KEY_LENGTH
+  ) {
+    return { kind: "project", projectKey: value.projectKey };
+  }
+  return ALL_PROJECTS_COLLECTION_SCOPE;
+}
+
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
     readAloud?: ReadAloudSettings;
@@ -346,6 +397,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadSwipes?: ThreadSwipePreferences;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
     threadRowLayoutSetAt?: string;
+    sidebarThreadGroupTint?: boolean;
+    projectCollectionScope?: ProjectCollectionScope;
+    projectCollectionsPreferredReferenceEnvironmentId?: EnvironmentId | null;
     workingShelfEnabled?: boolean;
     boringSidebarEnabled?: boolean;
     foldBackgroundUpdates?: boolean;
@@ -558,6 +612,21 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.threadRowLayoutSetAt === "string") {
     preferences.threadRowLayoutSetAt = parsed.threadRowLayoutSetAt;
+  }
+  if (typeof parsed.sidebarThreadGroupTint === "boolean") {
+    preferences.sidebarThreadGroupTint = parsed.sidebarThreadGroupTint;
+  }
+  if (parsed.projectCollectionScope !== undefined) {
+    preferences.projectCollectionScope = sanitizeProjectCollectionScope(
+      parsed.projectCollectionScope,
+    );
+  }
+  if (parsed.projectCollectionsPreferredReferenceEnvironmentId !== undefined) {
+    preferences.projectCollectionsPreferredReferenceEnvironmentId = isPersistedEnvironmentId(
+      parsed.projectCollectionsPreferredReferenceEnvironmentId,
+    )
+      ? parsed.projectCollectionsPreferredReferenceEnvironmentId
+      : null;
   }
   if (typeof parsed.workingShelfEnabled === "boolean") {
     preferences.workingShelfEnabled = parsed.workingShelfEnabled;

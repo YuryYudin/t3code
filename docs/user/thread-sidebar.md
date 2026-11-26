@@ -25,6 +25,62 @@ For a missing workspace, restore it and choose **Check again**, **Choose folder*
 - Pin or drag threads to reorder them. On mobile use **Arrange threads**. **Settings → General → Working section** moves busy threads out of Active until they finish or need you. **Boring sidebar (group by project)** disables this and manual thread ordering.
 - Enable **Settings → Labs → Thread groups** on each machine. From the thread menu choose **Add to group**, **Move to group** or **Remove from group** (long-press → **More** on mobile). Use the group menu to start a thread, edit or ungroup. Reopen a settled member to find a fully settled group. Joining an entirely snoozed group can snooze the new member too.
 
+## Organize projects into collections
+
+Collections let you separate groups of projects such as company, client, and
+personal work without changing the thread list into a folder tree. Each project
+belongs to at most one collection, and selecting a collection filters the existing
+flat thread list. Select **All projects** to see everything or **Unfiled** to see
+projects that do not belong to a collection. On web and desktop, expand **All
+environments** in the same selector to filter by machine.
+
+Use the add menu beside the project selector to choose **New collection**. Give
+the collection a name and either an icon and color or an emoji. Open
+**Manage collections** to create, edit, or delete collections and to move projects.
+Deleting a collection moves its projects to **Unfiled**; it does not delete any
+projects or threads.
+
+On web and desktop, drag a project onto a collection or use its **Move** action.
+Keyboard and mobile users can use the same explicit Move action. Moving a
+repository-backed project moves all of its workspaces and checkouts together,
+even if the sidebar is using a different project-grouping mode. A workspace that
+is not associated with a repository remains independent. Choose **Remove from
+collection** to return the whole project family to **Unfiled**.
+
+Collection order follows the current project sort instead of having a separate
+manual order. A populated collection is ranked by its highest-ranked project;
+empty collections follow alphabetically. **All projects** stays first and
+**Unfiled** stays last.
+
+The add menu keeps project and thread creation separate: **New project** opens
+the Add project flow, while **New task** starts a thread in the current project.
+
+Collection names, styles, and assignments synchronize through connected
+environments that support collections. When capable environments disagree, the
+app shows which environment supplies the displayed layout; choose **Use this
+layout everywhere** to reconcile the others. Offline environments are compared
+when they reconnect, and older servers are skipped. If only older servers are
+connected, existing projects and threads remain available but collection
+management is read-only until a capable environment connects.
+
+The selected filter is device-local. For example, a Mac can reopen on **Work**
+while a phone reopens on **Personal** without either selection changing the
+other device. On web and desktop, notifications cover only the threads the
+filter shows.
+
+### One window per collection
+
+On desktop, each app window keeps its own collection filter, so you can keep a
+**Work** window on one desktop and a **Personal** window on another. Choose
+**File → New Window** (or **New window** from the command palette) to open
+another window with the current filter, or use the new-window action beside a
+collection in the project selector to open that collection directly. Windows
+reopen with their filters and positions the next time the app starts; a window
+you closed before quitting is not restored. Projects, threads, and settings are
+shared by every window. When several windows show a thread, only the one you
+used last tells you about it. With **Keep running in tray** on, closing the last
+window hides it in the tray; closing any other window closes it.
+
 ## Settle, snooze, and archive
 
 Use the thread menu. On web and desktop, `mod+z` undoes a change while the notice is visible.

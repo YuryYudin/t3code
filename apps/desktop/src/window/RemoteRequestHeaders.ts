@@ -9,6 +9,8 @@ export interface MainWindowRequestHeaderPolicy {
   readonly desktopOrigin: string;
   readonly mainWebContentsId: number;
   readonly appVersion: string;
+  /** Further app windows whose requests get the same treatment as the main window's. */
+  readonly appWebContentsIds?: ReadonlySet<number> | undefined;
   readonly clerkFrontendApiHostname?: string | undefined;
   readonly devServerOrigin?: string | undefined;
   readonly isDevelopment: boolean;
@@ -110,7 +112,13 @@ export function rewriteMainWindowRequestHeaders(
   policy: MainWindowRequestHeaderPolicy,
   details: MainWindowRequestHeaderDetails,
 ): Record<string, string> | undefined {
-  if (details.webContentsId !== policy.mainWebContentsId) return undefined;
+  if (
+    details.webContentsId === undefined ||
+    (details.webContentsId !== policy.mainWebContentsId &&
+      !policy.appWebContentsIds?.has(details.webContentsId))
+  ) {
+    return undefined;
+  }
   if (isSubframe(details)) return undefined;
 
   const parsedUrl = URL.parse(details.url);

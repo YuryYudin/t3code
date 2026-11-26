@@ -113,6 +113,40 @@ const activationFor = (notification: NativeNotification) => {
   return { type: "click", arguments: arguments_ };
 };
 
+it.effect("keeps delivering native clicks when either app window stops listening", () => {
+  const { notifications, sent, native, layer } = setup();
+  const secondSent: unknown[] = [];
+  const second = Object.assign(new NodeEvents.EventEmitter(), {
+    isDestroyed: () => false,
+    mainFrame: { isDestroyed: () => false },
+    send: (_channel: string, payload: unknown) => {
+      secondSent.push(payload);
+    },
+  }) as unknown as Electron.WebContents;
+
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const service = yield* DesktopThreadNotifications.DesktopThreadNotifications;
+      yield* service.register;
+      yield* service.setRendererReady(true);
+      yield* service.setRendererReady(true, second);
+      yield* service.setRendererReady(false, second);
+      yield* service.show(input);
+      native.activate!(activationFor(notifications[0]!));
+      assert.lengthOf(sent, 1);
+      assert.lengthOf(secondSent, 0);
+
+      yield* service.setRendererReady(true, second);
+      yield* service.setRendererReady(false);
+      yield* service.show({ ...input, id: "22f0be88-ea34-4cf3-b0da-b900710cd00a" });
+      native.activate!(activationFor(notifications[1]!));
+      assert.lengthOf(sent, 1);
+      assert.lengthOf(secondSent, 1);
+      assert.strictEqual(native.mainActivations, 0);
+    }),
+  ).pipe(Effect.provide(layer));
+});
+
 it.effect(
   "times out normally, retains clickability, and delivers one navigation across both native callbacks",
   () => {
