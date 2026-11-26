@@ -1,5 +1,9 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { CodexMcpToolApproval, ServerSettings } from "@t3tools/contracts/settings";
+import type {
+  CodexMcpToolApproval,
+  ServerSettings,
+  ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 import type { ProjectGroup } from "./projectGrouping.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -7,6 +11,20 @@ import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 interface SettingsEnvironmentState {
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: object | null;
+}
+
+export type DedicatedServerSettingsPatch = Pick<ServerSettingsPatch, "projectCollections">;
+export type GenericServerSettingsPatch = Omit<ServerSettingsPatch, "projectCollections">;
+
+export function splitDedicatedServerPatch(patch: ServerSettingsPatch): {
+  readonly genericPatch: GenericServerSettingsPatch;
+  readonly dedicatedPatch?: DedicatedServerSettingsPatch;
+} {
+  const { projectCollections, ...genericPatch } = patch;
+  return {
+    genericPatch,
+    ...(projectCollections === undefined ? {} : { dedicatedPatch: { projectCollections } }),
+  };
 }
 
 export function supportsSharedSettingsSync(environment: SettingsEnvironmentState): boolean {

@@ -3,6 +3,7 @@
   "6b938dd7b55e7e27": ["Inte tillgänglig på ", ["environments"]],
   "a412efdadf33bfca": "Den här modellen stöder ljud. Du kan aktivera originalljud i röstinställningarna.",
   "86e2b95d33827ca8": "Röstinställningar",
+  "c3f232dde5df8094": "Visa alla projekt",
   "fb3692e31c480e22": "Spela in ljud",
   "e5b62c3f63ffccc9": "Bifoga inspelningen utan att transkribera den när modellen stöder ljud.",
   "50b334d6f70f8d11": "Originalljud",
@@ -12879,5 +12880,9 @@
   "bb1270b2126e33f3": ["På ", ["count"], " miljöer"],
   "7411bdeb7cecff5d": ["Logga ut alla andra klienter på ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Logga ut alla andra klienter på ", ["count"], " miljöer?"],
-  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."]
+  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."],
+  "5c2036a9f7edfd15": "Samlingsikoner",
+  "11c8e04b5552878d": "Samlingsemojier",
+  "e3807efeed689895": "Välj samlingsikon",
+  "583a483902ccc5c6": "Välj en ikon och en färg, eller använd en emoji."
 }

@@ -3,6 +3,7 @@
   "6b938dd7b55e7e27": ["Niedostępne w: ", ["environments"]],
   "a412efdadf33bfca": "Ten model obsługuje dźwięk. W ustawieniach głosu możesz włączyć oryginalne audio.",
   "86e2b95d33827ca8": "Ustawienia głosu",
+  "c3f232dde5df8094": "Pokaż wszystkie projekty",
   "fb3692e31c480e22": "Nagraj dźwięk",
   "e5b62c3f63ffccc9": "Jeśli model obsługuje dźwięk, załącz nagranie zamiast je transkrybować.",
   "50b334d6f70f8d11": "Oryginalne audio",
@@ -13953,5 +13954,9 @@
   "bb1270b2126e33f3": ["W środowiskach: ", ["count"]],
   "7411bdeb7cecff5d": ["Wylogować wszystkich pozostałych klientów na ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
-  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."]
+  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
+  "5c2036a9f7edfd15": "Ikony kolekcji",
+  "11c8e04b5552878d": "Emoji kolekcji",
+  "e3807efeed689895": "Wybierz ikonę kolekcji",
+  "583a483902ccc5c6": "Wybierz ikonę i kolor albo użyj emoji."
 }

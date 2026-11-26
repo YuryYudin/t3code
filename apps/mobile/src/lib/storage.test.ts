@@ -1,4 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  DEFAULT_PROJECT_COLLECTIONS_DOCUMENT,
+  ProjectCollectionId,
+} from "@t3tools/contracts/settings";
+import { sanitizeProjectCollectionScope } from "@t3tools/client-runtime/state/project-collections";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { beforeEach, vi } from "vite-plus/test";
@@ -256,6 +262,173 @@ describe("mobile connection storage", () => {
           issueSavedViews: [validIssueView, projectIssueView],
         });
       }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("persists thread list shelf preferences", () =>
+    Effect.gen(function* () {
+      const preferences = {
+        threadListSettledShelfExpanded: false,
+        threadListSnoozedShelfExpanded: true,
+        threadListWorkingShelfExpanded: true,
+        workingShelfEnabled: true,
+      } as const;
+      expect(yield* savePreferencesPatch(preferences)).toEqual(preferences);
+      expect(yield* loadPreferences).toEqual(preferences);
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual(preferences);
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("round-trips every collection scope and the preferred reference independently", () =>
+    Effect.gen(function* () {
+      const collectionId = ProjectCollectionId.make("c65373e8-36f4-4eca-8b3a-5d8edf14c9cb");
+      const referenceId = EnvironmentId.make("environment-a");
+      const scopes = [
+        { kind: "all" },
+        { kind: "collection", collectionId },
+        { kind: "unfiled" },
+        { kind: "project", projectKey: "repository:acme/work" },
+      ] as const;
+
+      for (const projectCollectionScope of scopes) {
+        yield* savePreferencesPatch({
+          projectCollectionScope,
+          projectCollectionsPreferredReferenceEnvironmentId: referenceId,
+        });
+        expect(yield* loadPreferences).toMatchObject({
+          projectCollectionScope,
+          projectCollectionsPreferredReferenceEnvironmentId: referenceId,
+        });
+      }
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("sanitizes malformed collection preferences", () =>
+    Effect.gen(function* () {
+      mocks.setPreferencesJson(
+        JSON.stringify({
+          baseFontSize: 17,
+          projectCollectionScope: { kind: "collection", collectionId: "" },
+          projectCollectionsPreferredReferenceEnvironmentId: 42,
+        }),
+        10,
+      );
+
+      expect(yield* loadPreferences).toEqual({
+        baseFontSize: 17,
+        projectCollectionScope: { kind: "all" },
+        projectCollectionsPreferredReferenceEnvironmentId: null,
+      });
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("composes persisted collection scopes with stale-scope fallback", () =>
+    Effect.gen(function* () {
+      const staleId = ProjectCollectionId.make("9ca527c9-9717-46fc-bdb9-d93cdde97fe0");
+      mocks.setPreferencesJson(
+        JSON.stringify({ projectCollectionScope: { kind: "collection", collectionId: staleId } }),
+        20,
+      );
+
+      const stale = yield* loadPreferences;
+      expect(
+        sanitizeProjectCollectionScope(
+          DEFAULT_PROJECT_COLLECTIONS_DOCUMENT,
+          stale.projectCollectionScope ?? { kind: "all" },
+        ),
+      ).toEqual({ kind: "all" });
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("rejects a project collection scope with surrounding whitespace", () =>
+    Effect.gen(function* () {
+      mocks.setPreferencesJson(
+        JSON.stringify({
+          projectCollectionScope: { kind: "project", projectKey: " repository:acme/work " },
+        }),
+        30,
+      );
+
+      expect(yield* loadPreferences).toEqual({ projectCollectionScope: { kind: "all" } });
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("drops legacy and invalid thread list shelf expansion preferences", () =>
+    Effect.gen(function* () {
+      mocks.setPreferencesJson(
+        JSON.stringify({
+          baseFontSize: 17,
+          threadListV2SettledShelfExpanded: true,
+          threadListV2SnoozedShelfExpanded: true,
+          threadListSettledShelfExpanded: "false",
+          threadListSnoozedShelfExpanded: 1,
+        }),
+        10,
+      );
+
+      expect(yield* loadPreferences).toEqual({ baseFontSize: 17 });
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("keeps valid list filters", () =>
+    Effect.gen(function* () {
+      const threadListFilters = { environmentId: "environment-1", projectKey: null };
+      const pullRequestListFilters = {
+        environmentId: null,
+        controls: {
+          "": {
+            state: "all" as const,
+            involvement: "reviewing" as const,
+            filters: { labels: [["size:S"]] },
+            sort: "oldest" as const,
+          },
+        },
+      };
+      mocks.setPreferencesJson(JSON.stringify({ threadListFilters, pullRequestListFilters }), 10);
+
+      expect(yield* loadPreferences).toEqual({ threadListFilters, pullRequestListFilters });
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("drops malformed list filters", () =>
+    Effect.gen(function* () {
+      mocks.setPreferencesJson(
+        JSON.stringify({
+          threadListFilters: { environmentId: 1, projectKey: null },
+          pullRequestListFilters: { environmentId: null, controls: { "": { sort: "newest" } } },
+        }),
+        11,
+      );
+
+      expect(yield* loadPreferences).toEqual({});
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("reconciles fallback preferences after SQLite recovers", () =>
+    Effect.gen(function* () {
+      mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 15 }), 10);
+      yield* setSecureItem(
+        "t3code.preferences.fallback",
+        JSON.stringify({ payload: JSON.stringify({ baseFontSize: 19 }), updatedAt: 20 }),
+      );
+
+      expect(yield* loadPreferences).toEqual({ baseFontSize: 19 });
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 19 });
+      expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("ignores a stale fallback when its previous deletion failed", () =>
+    Effect.gen(function* () {
+      mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 21 }), 30);
+      yield* setSecureItem(
+        "t3code.preferences.fallback",
+        JSON.stringify({ payload: JSON.stringify({ baseFontSize: 19 }), updatedAt: 20 }),
+      );
+
+      expect(yield* loadPreferences).toEqual({ baseFontSize: 21 });
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 21 });
+      expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
+    }).pipe(Effect.provide(PreferencesLayer)),
   );
 
   it.effect("keeps SQLite authoritative when stale legacy preferences remain", () =>

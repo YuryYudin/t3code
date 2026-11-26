@@ -3,6 +3,7 @@
   "6b938dd7b55e7e27": ["Non disponible sur ", ["environments"]],
   "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
   "86e2b95d33827ca8": "Paramètres vocaux",
+  "c3f232dde5df8094": "Afficher tous les projets",
   "fb3692e31c480e22": "Enregistrer un son",
   "e5b62c3f63ffccc9": "Joignez un enregistrement sans le transcrire si le modèle accepte les fichiers audio.",
   "50b334d6f70f8d11": "Audio brut",
@@ -13198,5 +13199,9 @@
   "bb1270b2126e33f3": ["Sur ", ["count"], " environnements"],
   "7411bdeb7cecff5d": ["Déconnecter tous les autres clients sur ", ["environment"], " ?"],
   "a3ba97233cdeb61c": ["Déconnecter tous les autres clients sur ", ["count"], " environnements ?"],
-  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."]
+  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."],
+  "5c2036a9f7edfd15": "Icônes de la collection",
+  "11c8e04b5552878d": "Emojis de la collection",
+  "e3807efeed689895": "Choisir l’icône de la collection",
+  "583a483902ccc5c6": "Choisissez une icône et une couleur, ou utilisez un emoji."
 }

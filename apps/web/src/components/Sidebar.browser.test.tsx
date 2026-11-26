@@ -19,7 +19,7 @@ import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/ba
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_CLIENT_SETTINGS, ProjectCollectionProjectKey } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
@@ -157,7 +157,7 @@ describe("sidebar header new thread", () => {
   });
 });
 
-it("hides and restores an environment's threads and drafts from the project picker", async () => {
+it("hides and restores an environment's threads and drafts from the collection picker", async () => {
   using stack = new DisposableStack();
   const style = document.createElement("style");
   style.textContent = appCss;
@@ -167,7 +167,11 @@ it("hides and restores an environment's threads and drafts from the project pick
   const drafts = useComposerDraftStore.getState();
   stack.defer(() => useUiStateStore.setState(ui, true));
   stack.defer(() => useComposerDraftStore.setState(drafts, true));
-  useUiStateStore.setState({ sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] });
+  useUiStateStore.setState({
+    sidebarProjectScopeKeys: [],
+    sidebarExcludedEnvironmentIds: [],
+    projectCollectionScope: { kind: "all" },
+  });
   const local = project("web");
   const remote = { ...project("api"), environmentId: EnvironmentId.make("remote") };
   vi.mocked(useEnvironmentIdentities).mockReturnValue([
@@ -195,17 +199,32 @@ it("hides and restores an environment's threads and drafts from the project pick
   );
   const draft = screen.getByTestId("sidebar-draft-row");
   const remoteThread = screen.getByText("Thread 1").first();
+  const localThread = screen.getByText("Thread 0").first();
   await expect.element(draft).toBeInTheDocument();
   await expect.element(remoteThread).toBeInTheDocument();
-  await screen.getByRole("combobox", { name: "Projects", exact: true }).click();
+  const collectionPicker = screen.getByRole("combobox", {
+    name: "Filter threads by collection or project",
+    exact: true,
+  });
+  await collectionPicker.click();
+  await page
+    .getByRole("listbox", { name: "Collections and projects" })
+    .getByText("api", { exact: true })
+    .click();
+  await expect.element(localThread).not.toBeInTheDocument();
+
+  await collectionPicker.click();
   await page.getByRole("button", { name: "All environments" }).click();
   await page.getByRole("checkbox", { name: "Studio" }).click();
-  await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
+  await expect.element(localThread).toBeInTheDocument();
   await expect.element(remoteThread).not.toBeInTheDocument();
   await expect.element(draft).not.toBeInTheDocument();
+  await expect.element(collectionPicker).toHaveTextContent("All projects");
   await page.getByRole("checkbox", { name: "All environments" }).click();
   await expect.element(remoteThread).toBeInTheDocument();
   await expect.element(draft).toBeInTheDocument();
+  await expect.element(localThread).not.toBeInTheDocument();
+  await expect.element(collectionPicker).toMatchTextContent("api");
 });
 
 it("offers a way back when the environment filter hides every thread", async () => {
@@ -247,8 +266,11 @@ it("keeps unrelated projects filtered out when a thread outside the filter opens
   const ui = useUiStateStore.getState();
   stack.defer(() => useUiStateStore.setState(ui, true));
   const [filtered, opened, unrelated] = [project("web"), project("api"), project("docs")];
+  const filteredProjectKey = ProjectCollectionProjectKey.make(
+    `physical:${JSON.stringify([filtered.environmentId, filtered.workspaceRoot])}`,
+  );
   useUiStateStore.setState({
-    sidebarProjectScopeKeys: [`local:${filtered.workspaceRoot}`],
+    projectCollectionScope: { kind: "project", projectKey: filteredProjectKey },
     sidebarExcludedEnvironmentIds: [],
   });
   const openedThread = threadShell(opened.id, 1);
@@ -280,8 +302,32 @@ it("keeps unrelated projects filtered out when a thread outside the filter opens
   });
   await screen.rerender(sidebar());
   await expect.element(screen.getByText("Thread 1").first()).toBeInTheDocument();
-  expect(useUiStateStore.getState().sidebarProjectScopeKeys).not.toEqual([]);
+  expect(useUiStateStore.getState().projectCollectionScope).toEqual({
+    kind: "project",
+    projectKey: filteredProjectKey,
+  });
   await expect.element(screen.getByText("Thread 2")).not.toBeInTheDocument();
+
+  // Settings unmounts the sidebar; coming back to the same thread still lists it.
+  await screen.rerender(<SidebarProvider />);
+  await screen.rerender(sidebar());
+  await expect.element(screen.getByText("Thread 1").first()).toBeInTheDocument();
+
+  // Picking a filter while that thread is open shows the filter's threads only.
+  await screen
+    .getByRole("combobox", { name: "Filter threads by collection or project", exact: true })
+    .click();
+  await page
+    .getByRole("listbox", { name: "Collections and projects" })
+    .getByText("docs", { exact: true })
+    .click();
+  await expect.element(screen.getByText("Thread 2").first()).toBeInTheDocument();
+  await expect.element(screen.getByText("Thread 1")).not.toBeInTheDocument();
+
+  await screen.getByRole("button", { name: "Show all projects" }).click();
+  await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
+  await expect.element(screen.getByText("Thread 1").first()).toBeInTheDocument();
+  expect(useUiStateStore.getState().projectCollectionScope).toEqual({ kind: "all" });
 });
 
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
@@ -477,7 +523,7 @@ describe("sidebar render isolation", () => {
     expect(resorts[0]?.value[0]).toBe(resettled);
   });
 
-  it("virtualizes a large projects menu, isolates thread rows, and defers offscreen and flyby favicons", async () => {
+  it("virtualizes a large collections menu, isolates thread rows, and defers offscreen and flyby favicons", async () => {
     using stack = new DisposableStack();
     const style = document.createElement("style");
     style.textContent = appCss;
@@ -488,9 +534,9 @@ describe("sidebar render isolation", () => {
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarProjectSortOrder: "manual" });
 
-    const previousScopeKeys = useUiStateStore.getState().sidebarProjectScopeKeys;
-    useUiStateStore.getState().setSidebarProjectScopeKeys([]);
-    stack.defer(() => useUiStateStore.getState().setSidebarProjectScopeKeys(previousScopeKeys));
+    const previousScope = useUiStateStore.getState().projectCollectionScope;
+    useUiStateStore.getState().setProjectCollectionScope({ kind: "all" });
+    stack.defer(() => useUiStateStore.getState().setProjectCollectionScope(previousScope));
 
     const projects = Array.from({ length: 120 }, (_, index) =>
       project(`project-${String(index).padStart(3, "0")}`),
@@ -546,8 +592,13 @@ describe("sidebar render isolation", () => {
 
     const rowRenders = () => vi.mocked(SortableThreadRow).mock.calls.length;
     const beforeOpen = rowRenders();
-    await userEvent.click(screen.getByRole("combobox", { name: "Projects", exact: true }));
-    const searchInput = page.getByPlaceholder("Search projects...");
+    await userEvent.click(
+      screen.getByRole("combobox", {
+        name: "Filter threads by collection or project",
+        exact: true,
+      }),
+    );
+    const searchInput = page.getByPlaceholder("Search collections and projects...");
     await expect.element(searchInput).toBeVisible();
 
     await vi.waitFor(() => {
@@ -556,22 +607,21 @@ describe("sidebar render isolation", () => {
       expect(items.length).toBeLessThan(35);
       expect(requestedMenuProjectCwds().size).toBeGreaterThan(0);
     });
-    expect(rowRenders() - beforeOpen, "opening Projects menu re-rendered thread rows").toBe(0);
+    expect(rowRenders() - beforeOpen, "opening Collections menu re-rendered thread rows").toBe(0);
 
     const mountedOnOpen = document.querySelectorAll('[data-slot="combobox-item"]');
-    expect(mountedOnOpen[0]?.getAttribute("aria-setsize")).toBe("122");
+    // All projects plus 120 projects; the fork's add menu, not this picker, adds projects.
+    expect(mountedOnOpen[0]?.getAttribute("aria-setsize")).toBe("121");
     expect(requestedMenuProjectCwds().size).toBeLessThan(mountedOnOpen.length);
 
-    // Highlight an early option via keyboard before manually scrolling far away;
-    // aria-activedescendant must keep resolving to that same mounted option.
+    // Keep an early highlighted option mounted while manually scrolling far away.
     const searchInputEl = searchInput.element() as HTMLInputElement;
     await userEvent.keyboard("{ArrowDown}");
     let activeIdBeforeScroll = "";
     await vi.waitFor(() => {
       const activeId = searchInputEl.getAttribute("aria-activedescendant");
       expect(activeId).toBeTruthy();
-      const activeOption = document.getElementById(activeId!);
-      expect(activeOption?.textContent).toContain("project-000");
+      expect(document.getElementById(activeId!)?.textContent).toContain("project-000");
       activeIdBeforeScroll = activeId!;
     });
 
@@ -596,10 +646,8 @@ describe("sidebar render isolation", () => {
     });
     expect(requestedMenuProjectCwds().has("/projects/project-030")).toBe(false);
     expect(searchInputEl.getAttribute("aria-activedescendant")).toBe(activeIdBeforeScroll);
-    const activeOptionAfterScroll = document.getElementById(activeIdBeforeScroll);
-    expect(activeOptionAfterScroll).not.toBeNull();
-    expect(activeOptionAfterScroll?.textContent).toContain("project-000");
-    // Only the active row stays pinned offscreen; neighboring top rows still unmount.
+    expect(document.getElementById(activeIdBeforeScroll)?.textContent).toContain("project-000");
+    // Only the highlighted row stays pinned offscreen; neighboring top rows still unmount.
     expect(
       Array.from(document.querySelectorAll('[data-slot="combobox-item"]')).some((item) =>
         item.textContent?.includes("project-002"),
@@ -613,29 +661,29 @@ describe("sidebar render isolation", () => {
     expect(rowRenders() - beforeSearch, "searching projects re-rendered thread rows").toBe(0);
     await userEvent.keyboard("{Enter}");
     await expect.element(searchInput).not.toBeInTheDocument();
-    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
-      "local:/projects/project-095",
-    ]);
+    expect(useUiStateStore.getState().projectCollectionScope).toEqual(
+      expect.objectContaining({ kind: "project" }),
+    );
 
     vi.mocked(projectFaviconUrlAtom).mockClear();
-    await userEvent.click(screen.getByRole("combobox", { name: "Projects: project-095" }));
-    const reopenedSearch = page.getByPlaceholder("Search projects...");
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("combobox", {
+        name: "Filter threads by collection or project",
+        exact: true,
+      }),
+    );
+    const reopenedSearch = page.getByPlaceholder("Search collections and projects...");
+    // The fork's trigger shows the selected project too, so look inside the list.
+    const options = page.getByRole("listbox", { name: "Collections and projects" });
+    await expect.element(options.getByText("project-095")).toBeVisible();
     await vi.waitFor(() => expect(requestedMenuProjectCwds().size).toBeGreaterThan(0));
     expect(requestedMenuProjectCwds().has("/projects/project-002")).toBe(false);
 
     await userEvent.type(reopenedSearch, "project-001");
     await expect.element(page.getByText("project-001")).toBeVisible();
     await userEvent.clear(reopenedSearch);
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(options.getByText("project-095")).toBeVisible();
 
-    await userEvent.keyboard("{ArrowDown}{Shift>}{Enter}{/Shift}");
-    await vi.waitFor(() =>
-      expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
-        "local:/projects/project-095",
-        "local:/projects/project-096",
-      ]),
-    );
     await expect.element(reopenedSearch).toBeVisible();
   });
 

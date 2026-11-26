@@ -3,6 +3,7 @@
   "6b938dd7b55e7e27": ["No disponible en ", ["environments"]],
   "a412efdadf33bfca": "Este modelo admite audio. Puedes activar el audio original en los ajustes de voz.",
   "86e2b95d33827ca8": "Ajustes de voz",
+  "c3f232dde5df8094": "Mostrar todos los proyectos",
   "fb3692e31c480e22": "Grabar audio",
   "e5b62c3f63ffccc9": "Adjunta la grabación sin transcribirla cuando el modelo admita audio.",
   "50b334d6f70f8d11": "Audio original",
@@ -13139,5 +13140,9 @@
   "bb1270b2126e33f3": ["En ", ["count"], " entornos"],
   "7411bdeb7cecff5d": ["¿Cerrar la sesión de los demás clientes en ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["¿Cerrar la sesión de los demás clientes en ", ["count"], " entornos?"],
-  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."]
+  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."],
+  "5c2036a9f7edfd15": "Iconos de la colección",
+  "11c8e04b5552878d": "Emojis de la colección",
+  "e3807efeed689895": "Elegir icono de la colección",
+  "583a483902ccc5c6": "Elige un icono y un color, o usa un emoji."
 }
