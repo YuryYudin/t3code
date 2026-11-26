@@ -1,106 +1,69 @@
-import * as NodeAssert from "node:assert/strict";
-
-import { EnvironmentId, ServerConfig } from "@t3tools/contracts";
-import { expect, it } from "@effect/vitest";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
-import { vi } from "vite-plus/test";
+import { AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { afterAll, afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { npmReleaseAtom } from "./npmRelease";
-import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
-import { serverEnvironment } from "./server";
 
-vi.mock("./server", () => ({
-  serverEnvironment: { npmRelease: vi.fn(), configValueAtom: vi.fn() },
-}));
-vi.mock("./presentation", () => ({
-  environmentSummaries: { connectedEnvironmentIdsAtom: Atom.make(["first", "second"]) },
-}));
-vi.mock("./primaryEnvironment", () => ({
-  primaryEnvironmentIdAtom: Atom.make<EnvironmentId | null>(null),
-}));
+const version = "0.1.2-3";
+const fetchMock = vi.fn<typeof fetch>();
+vi.stubGlobal("fetch", fetchMock);
 
-const version = "0.0.46-nightly.20261012.3021";
-const first = EnvironmentId.make("first");
-const second = EnvironmentId.make("second");
-const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
-
-const configFor = (environmentId: EnvironmentId | null, supported = true) =>
-  decodeServerConfig({
-    environment: {
-      environmentId,
-      label: environmentId,
-      platform: { os: "linux", arch: "x64" },
-      serverVersion: version,
-      capabilities: {
-        repositoryIdentity: true,
-        ...(supported ? { npmReleaseLookup: true } : {}),
-      },
-    },
-    auth: {
-      policy: "loopback-browser",
-      bootstrapMethods: [],
-      sessionMethods: [],
-      sessionCookieName: "test",
-    },
-    cwd: "/test",
-    keybindingsConfigPath: "/test/keybindings.json",
-    keybindings: [],
-    issues: [],
-    providers: [],
-    availableEditors: [],
-    observability: {
-      logsDirectoryPath: "/test/logs",
-      localTracingEnabled: false,
-      otlpTracesEnabled: false,
-      otlpMetricsEnabled: false,
-    },
-    settings: {},
-  });
-
-function setup(supported = true) {
-  vi.mocked(serverEnvironment.configValueAtom)
-    .mockReset()
-    .mockImplementation((environmentId) => Atom.make(configFor(environmentId, supported)));
-  return vi.mocked(serverEnvironment.npmRelease).mockReset();
+async function settledRelease() {
+  const atom = npmReleaseAtom("latest");
+  const registry = AtomRegistry.make();
+  const unmount = registry.mount(atom);
+  try {
+    await vi.waitFor(() => {
+      const result = registry.get(atom);
+      expect(AsyncResult.isInitial(result) || result.waiting).toBe(false);
+    });
+    return registry.get(atom);
+  } finally {
+    unmount();
+    registry.dispose();
+  }
 }
 
-it.effect(
-  "resolves track metadata through the primary environment and follows primary changes",
-  () =>
-    Effect.gen(function* () {
-      const query = setup();
-      query.mockImplementation(({ environmentId }) =>
-        Atom.make(
-          AsyncResult.success({ version, databaseMigration: environmentId === first ? 42 : 43 }),
-        ),
+describe("npmReleaseAtom", () => {
+  afterEach(() => {
+    fetchMock.mockReset();
+  });
+
+  afterAll(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("reads the fork release and its migration metadata without tracing headers", async () => {
+    fetchMock
+      .mockImplementationOnce(async () =>
+        Response.json([{ tag_name: `v${version}`, draft: false, prerelease: false }]),
+      )
+      .mockImplementationOnce(
+        async () => new Response('[71, "Earlier", Migration0071],\n[72, "Latest", Migration0072],'),
       );
-      const registry = AtomRegistry.make();
-      const release = npmReleaseAtom("nightly");
-      NodeAssert.ok(
-        Atom.isWritable<EnvironmentId | null, EnvironmentId | null>(primaryEnvironmentIdAtom),
-        "Expected the mocked primary environment atom to be writable.",
-      );
-      registry.set(primaryEnvironmentIdAtom, first);
-      const unmount = registry.mount(release);
-      try {
-        expect(
-          yield* AtomRegistry.getResult(registry, release, { suspendOnWaiting: true }),
-        ).toEqual({
-          version,
-          databaseMigration: 42,
-        });
-        registry.set(primaryEnvironmentIdAtom, second);
-        expect(
-          yield* AtomRegistry.getResult(registry, release, { suspendOnWaiting: true }),
-        ).toEqual({
-          version,
-          databaseMigration: 43,
-        });
-      } finally {
-        unmount();
-        registry.dispose();
-      }
-    }),
-);
+
+    const result = await settledRelease();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const requests = fetchMock.mock.calls.map((call) => new Request(call[0] ?? "", call[1]));
+    expect(requests[0]?.url).toBe(
+      "https://api.github.com/repos/YuryYudin/t3code/releases?per_page=100&page=1",
+    );
+    expect(requests[1]?.url).toBe(
+      `https://raw.githubusercontent.com/YuryYudin/t3code/v${version}/apps/server/src/persistence/Migrations.ts`,
+    );
+    expect(requests.every((request) => request.headers.get("traceparent") === null)).toBe(true);
+    expect(AsyncResult.getOrElse(result, () => null)).toEqual({
+      version,
+      databaseMigration: 72,
+    });
+  });
+
+  it("leaves a failed release check unknown", async () => {
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+
+    const result = await settledRelease();
+
+    expect(AsyncResult.isFailure(result)).toBe(true);
+  });
+});
