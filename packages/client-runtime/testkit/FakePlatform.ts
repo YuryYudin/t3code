@@ -55,6 +55,8 @@ export type InMemoryStorageLayer = Layer.Layer<
 >;
 
 export interface InMemoryStorage {
+  /** Optional cross-client catalog invalidation stream installed by the fake platform. */
+  changes?: Stream.Stream<void>;
   readonly targetsByEnv: Map<EnvironmentId, Array<PersistedConnectionTarget>>;
   readonly disabledEnvs: Set<EnvironmentId>;
   readonly removedEnvs: Set<EnvironmentId>;
@@ -217,6 +219,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
           listLastConnectedRoutes: Effect.sync(
             () => new Map<EnvironmentId, string>(lastConnectedRoutes),
           ),
+          ...(storage.changes === undefined ? {} : { changes: storage.changes }),
         }),
       );
 
@@ -528,6 +531,7 @@ export interface FakePlatform {
   /** Crash the active connectivity change stream with a defect to verify self-healing resubscription. */
   readonly crashConnectivityStream: () => Effect.Effect<void>;
   readonly emitWakeup: (wakeup: ConnectionWakeups.ConnectionWakeup) => Effect.Effect<void>;
+  readonly emitCatalogChange: () => Effect.Effect<void>;
   readonly setPlatformRegistrations: (
     registrations: ReadonlyArray<PlatformConnectionRegistration>,
   ) => Effect.Effect<void>;
@@ -595,6 +599,8 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
     { readonly _tag: "status"; readonly status: NetworkStatus } | { readonly _tag: "crash" }
   >();
   const wakeupsPubSub = yield* PubSub.unbounded<ConnectionWakeups.ConnectionWakeup>();
+  const catalogChangesPubSub = yield* PubSub.unbounded<void>();
+  storage.changes = Stream.fromPubSub(catalogChangesPubSub);
   const platformRegistrationsRef = yield* SubscriptionRef.make<
     ReadonlyArray<PlatformConnectionRegistration>
   >(options.initialPlatformRegistrations ?? []);
@@ -731,6 +737,7 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
     }),
     crashConnectivityStream: () => PubSub.publish(connectivityEvents, { _tag: "crash" }),
     emitWakeup: (wakeup) => PubSub.publish(wakeupsPubSub, wakeup),
+    emitCatalogChange: () => PubSub.publish(catalogChangesPubSub, undefined).pipe(Effect.asVoid),
     setPlatformRegistrations: (registrations) =>
       SubscriptionRef.set(platformRegistrationsRef, registrations),
     signInCloud: (accountId, clerkToken = `clerk-token-${accountId}`) => {

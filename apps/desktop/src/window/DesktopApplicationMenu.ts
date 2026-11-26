@@ -71,6 +71,12 @@ const zoomMainWindow = Effect.fn("desktop.menu.zoomMainWindow")(function* (
   yield* desktopWindow.zoomMain(direction);
 });
 
+// A new window opens with no scope; the renderer picks its own default.
+const createNewWindow = Effect.gen(function* () {
+  const desktopWindow = yield* DesktopWindow.DesktopWindow;
+  yield* desktopWindow.create({});
+}).pipe(Effect.withSpan("desktop.menu.createNewWindow"));
+
 const runMainContentsCommand = Effect.fn("desktop.menu.runMainContentsCommand")(function* (
   command: DesktopWindow.MainWindowContentsCommand,
 ): Effect.fn.Return<void, never, DesktopWindow.DesktopWindow> {
@@ -237,6 +243,9 @@ export const make = Effect.gen(function* () {
       frontend.choose,
     );
 
+    const newWindowClick = () => {
+      runMenuEffect("new-window", createNewWindow);
+    };
     const checkForUpdatesClick = () => {
       runMenuEffect("check-for-updates", handleCheckForUpdatesMenuClick);
     };
@@ -300,6 +309,13 @@ export const make = Effect.gen(function* () {
       {
         label: m(msg({ context: "menu bar title" })`File`),
         submenu: [
+          {
+            label: "New Window",
+            // mod+N and mod+shift+N are taken by web keybindings.
+            accelerator: "CmdOrCtrl+Alt+N",
+            click: newWindowClick,
+          },
+          { type: "separator" },
           ...(environment.platform === "darwin"
             ? []
             : [
@@ -322,15 +338,18 @@ export const make = Effect.gen(function* () {
             },
           },
           // Cmd/Ctrl+W belongs to the renderer's tab close; it must never close the window.
-          environment.platform === "darwin"
-            ? { label: m(msg("Close Window")), click: (_item, window) => window?.close() }
-            : {
-                role: "quit",
-                label:
-                  environment.platform === "win32"
-                    ? m(msg({ context: "File menu item, quits the app" })`Exit`)
-                    : m(msg("Quit")),
-              },
+          { label: m(msg("Close Window")), click: (_item, window) => window?.close() },
+          ...(environment.platform === "darwin"
+            ? []
+            : [
+                {
+                  role: "quit" as const,
+                  label:
+                    environment.platform === "win32"
+                      ? m(msg({ context: "File menu item, quits the app" })`Exit`)
+                      : m(msg("Quit")),
+                },
+              ]),
         ],
       },
       {

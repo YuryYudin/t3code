@@ -10,7 +10,21 @@ import {
 } from "@t3tools/client-runtime/state/project-collections";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
-import { sanitizePersistedProjectCollectionScope } from "./windowScope";
+import {
+  createForeignStateHandler,
+  mergeForeignEntries,
+  ownedEntryKeys,
+  subscribeStorageKey,
+  type ForeignStateSync,
+} from "./lib/crossWindowStorage";
+import {
+  publishWindowScope,
+  readLaunchScopeParam,
+  readWindowScope,
+  resolveInitialProjectCollectionScope,
+  sanitizePersistedProjectCollectionScope,
+  writeWindowScope,
+} from "./windowScope";
 import { normalizeProjectPathForComparison } from "@t3tools/client-runtime/state/projects";
 
 export const PERSISTED_STATE_KEY = "t3code:ui-state:v1";
@@ -221,6 +235,43 @@ function readPersistedState(): UiState | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Per-window scope beats the shared localStorage default: this window's own
+ * sessionStorage memory wins (so a reload keeps what the user picked), then
+ * the `?scope=` a desktop window was launched with, then the last scope any
+ * window selected.
+ */
+export function applyInitialWindowScope(
+  state: UiState,
+  input: {
+    readonly launch: ProjectCollectionScope | null;
+    readonly session: ProjectCollectionScope | null;
+  },
+): UiState {
+  return setProjectCollectionScope(
+    state,
+    resolveInitialProjectCollectionScope({
+      launch: input.launch,
+      session: input.session,
+      persisted: state.projectCollectionScope,
+    }),
+  );
+}
+
+function hydrateInitialState(): UiState {
+  const persisted = readPersistedState() ?? initialState;
+  if (typeof window === "undefined") {
+    return persisted;
+  }
+  const launch = readLaunchScopeParam(window.location?.search);
+  const session = readWindowScope();
+  if (session === null && launch !== null) {
+    // The launch URL is consumed once; from here the window owns its scope.
+    writeWindowScope(launch);
+  }
+  return applyInitialWindowScope(persisted, { launch, session });
 }
 
 export function persistState(state: UiState): boolean {
@@ -491,6 +542,7 @@ interface UiStateStore extends UiState {
 // can change the stored snapshot at any point during the debounce.
 const pendingVisits = new Map<string, "visit" | "unread">();
 let pendingPreferences: Partial<UiState> = {};
+let applyingForeignState = false;
 
 const debouncedPersistState = new Debouncer(
   (state: UiState) => {
@@ -521,7 +573,7 @@ const debouncedPersistState = new Debouncer(
 );
 
 export const useUiStateStore = create<UiStateStore>((set) => ({
-  ...(readPersistedState() ?? initialState),
+  ...hydrateInitialState(),
   markThreadVisited: (threadId, visitedAt) =>
     set((state) => {
       const next = markThreadVisited(state, threadId, visitedAt);
@@ -538,7 +590,10 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) => setDefaultAdvertisedEndpointKey(state, key)),
   setSidebarProjectScopeKey: (projectKey) =>
     set((state) => setSidebarProjectScopeKey(state, projectKey)),
-  setProjectCollectionScope: (scope) => set((state) => setProjectCollectionScope(state, scope)),
+  setProjectCollectionScope: (scope) => {
+    publishWindowScope(scope);
+    set((state) => setProjectCollectionScope(state, scope));
+  },
   setProjectCollectionsPreferredReferenceEnvironmentId: (environmentId) =>
     set((state) => setProjectCollectionsPreferredReferenceEnvironmentId(state, environmentId)),
   setSidebarProjectScopeKeys: (projectKeys) =>
@@ -550,6 +605,7 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
 }));
 
 useUiStateStore.subscribe((state, previous) => {
+  if (applyingForeignState) return;
   if (state.projectExpandedById !== previous.projectExpandedById) {
     const changes: Record<string, boolean> = (pendingPreferences.projectExpandedById ??= {});
     for (const [id, expanded] of Object.entries(state.projectExpandedById)) {
@@ -562,6 +618,17 @@ useUiStateStore.subscribe((state, previous) => {
   if (state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys) {
     pendingPreferences.sidebarProjectScopeKeys = state.sidebarProjectScopeKeys;
   }
+  if (state.projectCollectionScope !== previous.projectCollectionScope) {
+    pendingPreferences.projectCollectionScope = state.projectCollectionScope;
+    pendingPreferences.sidebarProjectScopeKey = state.sidebarProjectScopeKey;
+  }
+  if (
+    state.projectCollectionsPreferredReferenceEnvironmentId !==
+    previous.projectCollectionsPreferredReferenceEnvironmentId
+  ) {
+    pendingPreferences.projectCollectionsPreferredReferenceEnvironmentId =
+      state.projectCollectionsPreferredReferenceEnvironmentId;
+  }
   if (state.defaultAdvertisedEndpointKey !== previous.defaultAdvertisedEndpointKey) {
     pendingPreferences.defaultAdvertisedEndpointKey = state.defaultAdvertisedEndpointKey;
   }
@@ -570,6 +637,121 @@ useUiStateStore.subscribe((state, previous) => {
   }
   debouncedPersistState.maybeExecute(state);
 });
+
+function arraysEqual<T>(left: readonly T[], right: readonly T[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+/** Union of both windows' visits, keeping unsynced local edits and otherwise the later timestamp. */
+function mergeThreadLastVisitedAt(
+  local: Record<string, string>,
+  incoming: Record<string, string>,
+  baseline: Record<string, string>,
+): Record<string, string> {
+  const owned = ownedEntryKeys(local, baseline);
+  let merged: Record<string, string> | null = null;
+  for (const [threadId, visitedAt] of Object.entries(incoming)) {
+    if (owned.has(threadId)) continue;
+    const current = local[threadId];
+    if (current !== undefined && Date.parse(current) >= Date.parse(visitedAt)) continue;
+    merged ??= { ...local };
+    merged[threadId] = visitedAt;
+  }
+  return merged ?? local;
+}
+
+/**
+ * Folds another window's persisted ui state into this one. Shared preferences
+ * take the incoming value unless this window changed them since its last
+ * synchronized snapshot, thread visits union by latest timestamp, and the
+ * per-window sidebar scope is never taken from storage. Returns `local`
+ * unchanged when the foreign write carries nothing new.
+ */
+export function mergeForeignUiState(
+  local: UiState,
+  incoming: UiState,
+  baseline: UiState = local,
+): UiState {
+  const projectExpandedById = mergeForeignEntries(
+    local.projectExpandedById,
+    incoming.projectExpandedById,
+    ownedEntryKeys(local.projectExpandedById, baseline.projectExpandedById),
+  );
+  const threadLastVisitedAtById = mergeThreadLastVisitedAt(
+    local.threadLastVisitedAtById,
+    incoming.threadLastVisitedAtById,
+    baseline.threadLastVisitedAtById,
+  );
+  const candidateProjectOrder = arraysEqual(local.projectOrder, baseline.projectOrder)
+    ? incoming.projectOrder
+    : local.projectOrder;
+  const projectOrder = arraysEqual(candidateProjectOrder, local.projectOrder)
+    ? local.projectOrder
+    : candidateProjectOrder;
+  const defaultAdvertisedEndpointKey =
+    local.defaultAdvertisedEndpointKey === baseline.defaultAdvertisedEndpointKey
+      ? incoming.defaultAdvertisedEndpointKey
+      : local.defaultAdvertisedEndpointKey;
+  const pullRequestMergeMethod =
+    local.pullRequestMergeMethod === baseline.pullRequestMergeMethod
+      ? incoming.pullRequestMergeMethod
+      : local.pullRequestMergeMethod;
+  const projectCollectionsPreferredReferenceEnvironmentId =
+    local.projectCollectionsPreferredReferenceEnvironmentId ===
+    baseline.projectCollectionsPreferredReferenceEnvironmentId
+      ? incoming.projectCollectionsPreferredReferenceEnvironmentId
+      : local.projectCollectionsPreferredReferenceEnvironmentId;
+  const unchanged =
+    threadLastVisitedAtById === local.threadLastVisitedAtById &&
+    projectExpandedById === local.projectExpandedById &&
+    defaultAdvertisedEndpointKey === local.defaultAdvertisedEndpointKey &&
+    pullRequestMergeMethod === local.pullRequestMergeMethod &&
+    projectCollectionsPreferredReferenceEnvironmentId ===
+      local.projectCollectionsPreferredReferenceEnvironmentId &&
+    projectOrder === local.projectOrder;
+  if (unchanged) {
+    return local;
+  }
+  return {
+    ...local,
+    projectExpandedById,
+    projectOrder,
+    threadLastVisitedAtById,
+    defaultAdvertisedEndpointKey,
+    pullRequestMergeMethod,
+    projectCollectionsPreferredReferenceEnvironmentId,
+    // Per-window: another window's scope must never move this window's sidebar.
+    projectCollectionScope: local.projectCollectionScope,
+    sidebarProjectScopeKey: local.sidebarProjectScopeKey,
+    sidebarProjectScopeKeys: local.sidebarProjectScopeKeys,
+  };
+}
+
+/**
+ * Exported for tests: build a handler with {@link createForeignStateHandler} to
+ * drive foreign writes of {@link PERSISTED_STATE_KEY} without a DOM.
+ */
+export const foreignUiStateSync: ForeignStateSync<UiState> = {
+  snapshot: () => useUiStateStore.getState(),
+  parse: (raw) =>
+    raw === null ? initialState : parsePersistedState(JSON.parse(raw) as PersistedUiState),
+  merge: ({ local, incoming, baseline }) => {
+    const merged = mergeForeignUiState(local, incoming, baseline);
+    return merged === local ? null : merged;
+  },
+  apply: (merged) => {
+    applyingForeignState = true;
+    try {
+      useUiStateStore.setState(merged);
+    } finally {
+      applyingForeignState = false;
+    }
+  },
+  // The existing debounce still owns local edits until a later snapshot echoes them.
+  acknowledge: (incoming) => incoming,
+};
+
+subscribeStorageKey(PERSISTED_STATE_KEY, createForeignStateHandler(foreignUiStateSync));
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("beforeunload", () => {

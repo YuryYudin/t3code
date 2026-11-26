@@ -1,9 +1,74 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  type ConnectionCatalogEntry,
+} from "../src/connection/catalog.ts";
+import { BearerConnectionTarget } from "../src/connection/model.ts";
+import type { InMemoryStorage } from "../testkit/FakePlatform.ts";
+import type { HostRef } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection } = Story;
+
+function seedSavedBearer(
+  storage: InMemoryStorage,
+  box: HostRef,
+  token: string,
+  connectionId = `bearer:${box.environmentId}:${new URL(box.options.httpBaseUrl).origin}`,
+) {
+  const label = box.options.label ?? box.environmentId;
+  const httpBaseUrl = box.options.httpBaseUrl;
+  const wsBaseUrl =
+    box.options.wsBaseUrl ??
+    `${new URL(httpBaseUrl).protocol === "https:" ? "wss:" : "ws:"}//${new URL(httpBaseUrl).host}`;
+  storage.targetsByEnv.set(box.environmentId, [
+    new BearerConnectionTarget({ environmentId: box.environmentId, label, connectionId }),
+  ]);
+  storage.profiles.set(
+    connectionId,
+    new BearerConnectionProfile({
+      connectionId,
+      environmentId: box.environmentId,
+      label,
+      httpBaseUrl,
+      wsBaseUrl,
+    }),
+  );
+  storage.credentials.set(connectionId, new BearerConnectionCredential({ token }));
+  return connectionId;
+}
+
+function changeSavedCatalog(label: string, change: (storage: InMemoryStorage) => void) {
+  return Story.do(label, (state) =>
+    Effect.sync(() => change(state.storage)).pipe(
+      Effect.andThen(state.platform.emitCatalogChange()),
+      Effect.asVoid,
+    ),
+  );
+}
+
+function awaitCatalogEntry(
+  label: string,
+  box: HostRef,
+  predicate: (entry: ConnectionCatalogEntry | undefined) => boolean,
+) {
+  return Story.do(label, (state) =>
+    Effect.gen(function* () {
+      const entries = state.registry().entries;
+      if (predicate((yield* SubscriptionRef.get(entries)).get(box.environmentId))) return;
+      yield* SubscriptionRef.changes(entries).pipe(
+        Stream.filter((next) => predicate(next.get(box.environmentId))),
+        Stream.runHead,
+      );
+    }),
+  );
+}
 
 describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   it.effect(
@@ -443,6 +508,172 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
             connectionId: `bearer:${box.environmentId}:https://alpha.example.test`,
             token: "token-v2",
           },
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "reconnects a saved Tailscale server after another window repairs its expired credential",
+    () => {
+      const repaired = Story.Host.define("env-cross-window-repair", {
+        label: "Tailscale Workstation",
+        httpBaseUrl: "https://workstation.tailnet.test",
+        acceptedBearerTokens: ["repaired-token"],
+      });
+      const steady = Story.Host.define("env-cross-window-steady", {
+        label: "Unrelated Server",
+        httpBaseUrl: "https://steady.example.test",
+      });
+      const repairedConnectionId = `bearer:${repaired.environmentId}:tailscale`;
+
+      return Story.make({
+        name: "cross-window-saved-credential-repair",
+        hosts: [repaired, steady],
+        seedStorage: (storage) => {
+          seedSavedBearer(storage, repaired, "expired-token", repairedConnectionId);
+          seedSavedBearer(storage, steady, "bearer-token-1");
+        },
+      })(
+        Story.Client.awaitPhase(repaired, "blocked"),
+        Story.Client.awaitConnected(steady, { minGeneration: 1 }),
+        Connection.remember(steady),
+        changeSavedCatalog("another window replaces the expired credential", (storage) => {
+          storage.credentials.set(
+            repairedConnectionId,
+            new BearerConnectionCredential({ token: "repaired-token" }),
+          );
+        }),
+        Story.Client.awaitConnected(repaired, { minGeneration: 1 }),
+        Connection.expectStorage(repaired, {
+          bearerCredential: { connectionId: repairedConnectionId, token: "repaired-token" },
+        }),
+        Story.Client.expectConnected(steady, { generation: 1 }),
+        Connection.expectTransport(steady, { socketCountUnchanged: true }),
+      );
+    },
+  );
+
+  it.effect(
+    "propagates saved enable, add and remove changes while preserving platform and unrelated sessions",
+    () => {
+      const steady = Story.Host.define("env-cross-window-catalog-steady", {
+        label: "Steady Server",
+        httpBaseUrl: "https://steady-catalog.example.test",
+      });
+      const mutable = Story.Host.define("env-cross-window-catalog-mutable", {
+        label: "Mutable Server",
+        httpBaseUrl: "https://mutable-catalog.example.test",
+        acceptedBearerTokens: ["token-v1", "token-v2"],
+      });
+      const added = Story.Host.define("env-cross-window-catalog-added", {
+        label: "Added Server",
+        httpBaseUrl: "https://added-catalog.example.test",
+      });
+      const platform = Story.Host.define("env-cross-window-catalog-platform", {
+        label: "Desktop Host",
+        httpBaseUrl: "http://127.0.0.1:3773",
+      });
+      const mutableConnectionId = `bearer:${mutable.environmentId}:saved`;
+
+      return Story.make({
+        name: "cross-window-saved-catalog-reconciliation",
+        hosts: [steady, mutable, added, platform],
+        seedStorage: (storage) => {
+          seedSavedBearer(storage, steady, "bearer-token-1");
+          seedSavedBearer(storage, mutable, "token-v1", mutableConnectionId);
+        },
+      })(
+        Story.Client.setPlatformPrimary(platform),
+        Story.Client.awaitConnected(steady, { minGeneration: 1 }),
+        Story.Client.awaitConnected(mutable, { minGeneration: 1 }),
+        Story.Client.awaitConnected(platform, { minGeneration: 1 }),
+        Connection.remember(steady),
+        Connection.remember(mutable),
+        Connection.remember(platform),
+
+        changeSavedCatalog("another window pins saved and platform environments", (storage) => {
+          storage.pinnedEnvs.add(steady.environmentId);
+          storage.pinnedEnvs.add(platform.environmentId);
+        }),
+        awaitCatalogEntry("saved environment observes its pin", steady, (entry) =>
+          Boolean(entry?.pinned),
+        ),
+        awaitCatalogEntry("platform environment observes its pin", platform, (entry) =>
+          Boolean(entry?.pinned),
+        ),
+        Connection.expectEntry(steady, { pinned: true }),
+        Connection.expectEntry(platform, { pinned: true }),
+        Connection.expectTransport(steady, { socketCountUnchanged: true }),
+        Connection.expectTransport(mutable, { socketCountUnchanged: true }),
+        Connection.expectTransport(platform, { socketCountUnchanged: true }),
+
+        changeSavedCatalog("another window unpins both environments", (storage) => {
+          storage.pinnedEnvs.clear();
+        }),
+        awaitCatalogEntry("saved environment observes its unpin", steady, (entry) =>
+          entry !== undefined && entry.pinned !== true,
+        ),
+        awaitCatalogEntry("platform environment observes its unpin", platform, (entry) =>
+          entry !== undefined && entry.pinned !== true,
+        ),
+        Connection.expectTransport(steady, { socketCountUnchanged: true }),
+        Connection.expectTransport(mutable, { socketCountUnchanged: true }),
+        Connection.expectTransport(platform, { socketCountUnchanged: true }),
+
+        changeSavedCatalog("another window rewrites an equivalent saved document", (storage) => {
+          seedSavedBearer(storage, mutable, "token-v1", mutableConnectionId);
+          storage.pinnedEnvs.add(mutable.environmentId);
+        }),
+        awaitCatalogEntry("equivalent saved document is reconciled", mutable, (entry) =>
+          Boolean(entry?.pinned),
+        ),
+        Connection.expectTransport(mutable, { socketCountUnchanged: true }),
+
+        changeSavedCatalog("another window rotates a saved credential", (storage) => {
+          storage.pinnedEnvs.delete(mutable.environmentId);
+          storage.credentials.set(
+            mutableConnectionId,
+            new BearerConnectionCredential({ token: "token-v2" }),
+          );
+        }),
+        Story.Client.awaitConnected(mutable, { minGeneration: 1 }),
+        Connection.expectStorage(mutable, {
+          bearerCredential: { connectionId: mutableConnectionId, token: "token-v2" },
+        }),
+        Connection.expectTransport(mutable, { minSocketCount: 2 }),
+
+        changeSavedCatalog("another window disables the saved environment", (storage) => {
+          storage.disabledEnvs.add(mutable.environmentId);
+        }),
+        Story.Client.awaitPhase(mutable, "available", (state) => !state.desired),
+        Connection.expectEntry(mutable, { enabled: false }),
+        changeSavedCatalog("another window enables the saved environment", (storage) => {
+          storage.disabledEnvs.delete(mutable.environmentId);
+        }),
+        Story.Client.awaitConnected(mutable, { minGeneration: 1 }),
+
+        changeSavedCatalog("another window adds a saved environment", (storage) => {
+          seedSavedBearer(storage, added, "bearer-token-1");
+        }),
+        Story.Client.awaitConnected(added, { minGeneration: 1 }),
+        Connection.expectEntry(added, { present: true }),
+
+        Connection.remember(steady),
+        Connection.remember(platform),
+        changeSavedCatalog("another window removes the mutable environment", (storage) => {
+          storage.targetsByEnv.delete(mutable.environmentId);
+        }),
+        awaitCatalogEntry("removed environment leaves the registry", mutable, (entry) =>
+          entry === undefined,
+        ),
+        Connection.expectEntry(mutable, { present: false }),
+        Connection.expectEntry(steady, { present: true }),
+        Connection.expectEntry(platform, { present: true }),
+        Connection.expectTransport(steady, { socketCountUnchanged: true }),
+        Connection.expectTransport(platform, { socketCountUnchanged: true }),
+        Story.do("saved catalog reconciliation does not disconnect SSH", (state) => {
+          expect(state.platform.ssh.disconnectCalls).toEqual([]);
         }),
       );
     },
