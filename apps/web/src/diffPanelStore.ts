@@ -12,6 +12,12 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { withNewFilesFolded } from "./lib/diffCollapse";
+import {
+  createForeignStateHandler,
+  mergeForeignRecord,
+  subscribeStorageKey,
+  type ForeignStateSync,
+} from "./lib/crossWindowStorage";
 import { resolveStorage } from "./lib/storage";
 
 export interface ToolCallDiffTarget {
@@ -36,6 +42,9 @@ export type DiffPanelSelection =
       /** A turn diff section key to narrow to; absent shows every repository. */
       repository?: string;
     };
+
+const DIFF_PANEL_STORAGE_KEY = "t3code:diff-panel-state:v1";
+const DIFF_PANEL_STORAGE_VERSION = 2;
 
 /** The scope picked last in the panel's menu; threads without their own pick open on it. */
 export type DiffPanelDefaultScope = "branch" | "unstaged" | "latest-turn";
@@ -246,8 +255,8 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
         }),
     }),
     {
-      name: "t3code:diff-panel-state:v1",
-      version: 2,
+      name: DIFF_PANEL_STORAGE_KEY,
+      version: DIFF_PANEL_STORAGE_VERSION,
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
@@ -325,6 +334,111 @@ export function selectThreadGitRepositoryPath(
 ): string | null {
   return ref ? (state.gitRepositoryPathByThreadKey[scopedThreadKey(ref)] ?? null) : null;
 }
+
+interface DiffPanelPersistedState {
+  byThreadKey: Record<string, DiffPanelSelection>;
+  defaultScope: DiffPanelDefaultScope;
+  branchBaseRefByThreadKey: Record<string, string | null>;
+  gitRepositoryPathByThreadKey: Record<string, string>;
+}
+
+function isDiffPanelDefaultScope(value: unknown): value is DiffPanelDefaultScope {
+  return typeof value === "string" && Object.hasOwn(DEFAULT_SELECTIONS, value);
+}
+
+/** Throws on anything this build cannot use, which skips the foreign write. */
+function parseDiffPanelPersistedState(raw: string | null): DiffPanelPersistedState {
+  if (raw === null) {
+    return {
+      byThreadKey: {},
+      defaultScope: "branch",
+      branchBaseRefByThreadKey: {},
+      gitRepositoryPathByThreadKey: {},
+    };
+  }
+  const parsed = JSON.parse(raw) as {
+    version?: number;
+    state?: Partial<DiffPanelPersistedState>;
+  };
+  if (parsed.version !== DIFF_PANEL_STORAGE_VERSION) {
+    throw new Error("unsupported diff panel state version");
+  }
+  return {
+    byThreadKey: Object.fromEntries(
+      Object.entries(parsed.state?.byThreadKey ?? {}).filter(
+        ([, selection]) => typeof selection === "object" && selection !== null,
+      ),
+    ),
+    defaultScope: isDiffPanelDefaultScope(parsed.state?.defaultScope)
+      ? parsed.state.defaultScope
+      : "branch",
+    branchBaseRefByThreadKey: Object.fromEntries(
+      Object.entries(parsed.state?.branchBaseRefByThreadKey ?? {}).filter(
+        ([, baseRef]) => baseRef === null || typeof baseRef === "string",
+      ),
+    ),
+    gitRepositoryPathByThreadKey: Object.fromEntries(
+      Object.entries(parsed.state?.gitRepositoryPathByThreadKey ?? {}).filter(
+        ([, repositoryPath]) => typeof repositoryPath === "string",
+      ),
+    ),
+  };
+}
+
+/**
+ * Exported for tests: build a handler with {@link createForeignStateHandler} to
+ * fold a foreign window's write into this window without a DOM.
+ */
+export const foreignDiffPanelStateSync: ForeignStateSync<DiffPanelPersistedState> = {
+  snapshot: () => {
+    const { byThreadKey, defaultScope, branchBaseRefByThreadKey, gitRepositoryPathByThreadKey } =
+      useDiffPanelStore.getState();
+    return { byThreadKey, defaultScope, branchBaseRefByThreadKey, gitRepositoryPathByThreadKey };
+  },
+  parse: parseDiffPanelPersistedState,
+  merge: ({ local, incoming, baseline }) => {
+    const byThreadKey = mergeForeignRecord(
+      local.byThreadKey,
+      incoming.byThreadKey,
+      baseline.byThreadKey,
+    );
+    const branchBaseRefByThreadKey = mergeForeignRecord(
+      local.branchBaseRefByThreadKey,
+      incoming.branchBaseRefByThreadKey,
+      baseline.branchBaseRefByThreadKey,
+    );
+    const gitRepositoryPathByThreadKey = mergeForeignRecord(
+      local.gitRepositoryPathByThreadKey,
+      incoming.gitRepositoryPathByThreadKey,
+      baseline.gitRepositoryPathByThreadKey,
+    );
+    // One value: adopt a foreign pick, otherwise write this window's own pick back.
+    const defaultScope =
+      incoming.defaultScope === local.defaultScope
+        ? null
+        : incoming.defaultScope !== baseline.defaultScope
+          ? incoming.defaultScope
+          : local.defaultScope;
+    if (
+      byThreadKey === null &&
+      defaultScope === null &&
+      branchBaseRefByThreadKey === null &&
+      gitRepositoryPathByThreadKey === null
+    ) {
+      return null;
+    }
+    return {
+      byThreadKey: byThreadKey ?? local.byThreadKey,
+      defaultScope: defaultScope ?? local.defaultScope,
+      branchBaseRefByThreadKey: branchBaseRefByThreadKey ?? local.branchBaseRefByThreadKey,
+      gitRepositoryPathByThreadKey:
+        gitRepositoryPathByThreadKey ?? local.gitRepositoryPathByThreadKey,
+    };
+  },
+  apply: (merged) => useDiffPanelStore.setState(merged),
+};
+
+subscribeStorageKey(DIFF_PANEL_STORAGE_KEY, createForeignStateHandler(foreignDiffPanelStateSync));
 
 export function resolveToolCallDiffTarget(
   target: ToolCallDiffTarget,

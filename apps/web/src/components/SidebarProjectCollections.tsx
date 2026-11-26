@@ -14,6 +14,7 @@ import {
   GripVerticalIcon,
   MoreHorizontalIcon,
   SettingsIcon,
+  SquareArrowOutUpRightIcon,
   XIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
@@ -47,7 +48,11 @@ import {
   useComboboxFilter,
 } from "./ui/combobox";
 import { SidebarMenuButton } from "./ui/sidebar";
-import { encodeProjectCollectionScope } from "~/windowScope";
+import {
+  canOpenWindowForScope,
+  encodeProjectCollectionScope,
+  openWindowForScope,
+} from "~/windowScope";
 
 export function sidebarProjectCollectionScopeValue(scope: ProjectCollectionScope): string {
   return encodeProjectCollectionScope(scope);
@@ -192,6 +197,8 @@ export function SidebarProjectCollections<
   const [feedback, setFeedback] = useState("");
   const filter = useComboboxFilter();
   const combobox = useVirtualizedCombobox();
+  // Desktop-only: older shells (and the browser) have no window management.
+  const canOpenNewWindow = canOpenWindowForScope();
   const items = ((): ReadonlyArray<ScopeItem<TProject>> => [
     ...model.scopeOptions.map((option) => ({
       value: sidebarProjectCollectionScopeValue(option.scope),
@@ -389,6 +396,20 @@ export function SidebarProjectCollections<
                       >
                         <ScopeIcon item={item} />
                         <span className="min-w-0 flex-1 truncate text-sm">{item.label}</span>
+                        {canOpenNewWindow ? (
+                          <Button
+                            size="icon-xs"
+                            variant="ghost-muted"
+                            aria-label={gt`Open ${{ collection: item.label }} in a new window`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openWindowForScope(item.scope);
+                              onScopePickerOpenChange(false);
+                            }}
+                          >
+                            <SquareArrowOutUpRightIcon aria-hidden className="size-3.5" />
+                          </Button>
+                        ) : null}
                         <span className="text-xs tabular-nums text-muted-foreground">
                           {item.count}
                         </span>

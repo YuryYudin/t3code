@@ -1,5 +1,6 @@
 import type { AnyRouter } from "@tanstack/react-router";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopAppWindowPresence } from "@t3tools/contracts/ipc";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -741,3 +742,36 @@ it.each(["macOS notification", "toast"])(
     else expect(TestNotification.sent[0]!.close).toHaveBeenCalledOnce();
   },
 );
+it("leaves a thread to the desktop window in use that shows it", async () => {
+  await using app = setup();
+  let other: DesktopAppWindowPresence = {
+    self: false,
+    focused: true,
+    focusOrder: 2,
+    scope: "all",
+  };
+  const listAppWindows = vi.fn(async () => [
+    { self: true, focused: false, focusOrder: 1, scope: "all" },
+    other,
+  ]);
+  using _bridge = stubGlobal("desktopBridge", {
+    listAppWindows,
+    getClientPlatform: () => "linux",
+    onNotificationBadgeClear: () => () => {},
+  });
+  app.start();
+
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(listAppWindows).toHaveBeenCalledOnce());
+
+  other = { ...other, scope: `project:${otherProjectKey}` };
+  state.shells.set(
+    "one",
+    shell({
+      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
+    }),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  // The approval was the in-use window's to announce, so the completion is the first one here.
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+});
