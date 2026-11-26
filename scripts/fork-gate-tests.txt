@@ -47,6 +47,7 @@ packages/client-runtime/src/state/projectGrouping.test.ts
 # Multiple windows and cross-window sync
 apps/web/src/windowScope.test.ts
 apps/web/src/lib/crossWindowStorage.test.ts
+apps/web/src/rightPanelStore.crossWindow.test.ts
 apps/web/src/composerDraftStore.test.ts
 apps/web/src/terminalUiStateStore.test.ts
 apps/web/src/diffPanelStore.test.ts
@@ -82,3 +83,12 @@ apps/mobile/app.config.test.ts
 apps/mobile/forkDistribution.test.ts
 apps/mobile/plugins/withAndroidReleaseSigning.test.mjs
 apps/mobile/plugins/withAndroidPinnedFbjni.test.mjs
+
+# Maintenance dispatch and external alerts
+apps/server/src/orchestration-v2/MaintenanceDispatch.test.ts
+apps/server/src/orchestration-v2/decider.externalAlert.test.ts
+apps/server/src/orchestration/decider.externalAlert.test.ts
+apps/server/src/orchestration-v2/http.test.ts
+apps/server/src/cli/auth.test.ts
+packages/contracts/src/orchestration.externalAlert.test.ts
+packages/contracts/src/orchestrationV2.test.ts
