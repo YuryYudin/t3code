@@ -19394,6 +19394,9 @@
   "d797fbfe831c7e34": "Abrir todos los entornos",
   "f8b3f2e302dc515d": "Ámbito de entornos",
   "6cecf6b05caea42f": "No hay entornos",
+  "2cc08647bf57a097": [
+    ["count", "plural", { "one": [["count"], " entorno"], "other": [["count"], " entornos"] }]
+  ],
   "51bac5d7ec223674": "Todos los entornos",
   "6a89b55580e58502": "Buscar entornos",
   "70443e30b2fc80c8": "Ámbito de checkouts",
@@ -23962,5 +23965,9 @@
   "c92bbabf1eecd3d7": "Solicitudes de acceso a T3 Connect",
   "af82430ae1f4707a": "Recibe una notificación cuando una máquina solicite unirse. Si descartas la notificación o rechazas la solicitud, se silenciarán las notificaciones durante 24 horas.",
   "01a419e11bbdf6df": "Añadir máquina",
-  "db97f5806fa2df30": "Nombre declarado"
+  "db97f5806fa2df30": "Nombre declarado",
+  "5c2036a9f7edfd15": "Iconos de la colección",
+  "11c8e04b5552878d": "Emojis de la colección",
+  "e3807efeed689895": "Elegir icono de la colección",
+  "583a483902ccc5c6": "Elige un icono y un color, o usa un emoji."
 }

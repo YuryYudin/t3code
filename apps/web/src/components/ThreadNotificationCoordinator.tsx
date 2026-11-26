@@ -23,7 +23,6 @@ import {
 
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { isWindowsPlatform } from "../lib/utils";
-import { environmentSummaries } from "../state/presentation";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import {
@@ -47,14 +46,18 @@ import {
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
-import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
-  buildSidebarProjectSnapshots,
-  resolveSidebarProjectScope,
-} from "../sidebarProjectGrouping";
+  pickableProjectGroups,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
+import type { ProjectCollectionScope } from "@t3tools/client-runtime/state/project-collections";
+import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { useUiStateStore } from "../uiStateStore";
 import { environmentProjects } from "../state/projects";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { environmentPresentations, environmentSummaries } from "../state/presentation";
+import { readProjectCollectionsDocument } from "../hooks/useProjectCollections";
+import { resolveProjectCollectionScopedProjectKeys } from "./Sidebar.logic";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
@@ -508,11 +511,12 @@ export function startThreadNotifications(
     };
   };
 
-  const syncProjectScope = () => {
+  const readProjectGroups = () => {
     const settings = selectProjectGroupingSettings(getClientSettings());
+    const projects = registry.get(environmentProjects.projectsAtom);
     const groups = buildSidebarProjectSnapshots(
       {
-        projects: registry.get(environmentProjects.projectsAtom),
+        projects,
         settings,
         groupScratchProjects: true,
         primaryEnvironmentId: registry.get(primaryEnvironmentIdAtom),
@@ -520,20 +524,39 @@ export function startThreadNotifications(
       },
       mSource,
     );
-    const scope = resolveSidebarProjectScope({
-      groups,
-      keys: useUiStateStore.getState().sidebarProjectScopeKeys,
-      settings,
+    return { projects, groups };
+  };
+  const collectionScopedProjectKeys = (
+    scope: ProjectCollectionScope,
+    { projects, groups }: ReturnType<typeof readProjectGroups>,
+  ) =>
+    resolveProjectCollectionScopedProjectKeys({
+      document: readProjectCollectionsDocument(registry),
+      groups: pickableProjectGroups(groups),
+      projects,
+      scope,
     });
-    scopedProjectKeys = scope.scopedProjectKeys;
+  // The fork's sidebar filters by collection, so upstream's project scope keys stay unused.
+  const syncProjectScope = () => {
+    scopedProjectKeys = collectionScopedProjectKeys(
+      useUiStateStore.getState().projectCollectionScope,
+      readProjectGroups(),
+    );
     closeHiddenPending();
   };
   const unsubscribeProjectScope = useUiStateStore.subscribe((state, previous) => {
-    if (state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys) syncProjectScope();
+    if (
+      state.projectCollectionScope !== previous.projectCollectionScope ||
+      state.projectCollectionsPreferredReferenceEnvironmentId !==
+        previous.projectCollectionsPreferredReferenceEnvironmentId
+    )
+      syncProjectScope();
   });
   const unsubscribeProjects = [
     registry.subscribe(environmentProjects.projectsAtom, syncProjectScope),
     registry.subscribe(primaryEnvironmentIdAtom, syncProjectScope),
+    // Collections are saved in server settings, which arrive with each environment's config.
+    registry.subscribe(environmentPresentations.presentationsAtom, syncProjectScope),
   ];
   const onSettings = () => {
     syncProjectScope();

@@ -162,13 +162,19 @@ it("widens the header icon buttons' touch targets without covering each other", 
   await using _touch = { [Symbol.asyncDispose]: () => touch(false) };
   const { app } = await openSearchApp();
   await using _app = app;
-  const projectsLocator = page.getByRole("combobox", { name: "Projects" });
+  const projectsLocator = page.getByRole("combobox", {
+    name: "Filter threads by collection or project",
+  });
   await expect.element(projectsLocator).toBeVisible();
   const projects = projectsLocator.element();
   const newThread = page.getByRole("button", { name: "New thread" }).element();
   const hit = (x: number, y: number) => document.elementFromPoint(x, y)?.closest("button");
   const box = newThread.getBoundingClientRect();
-  expect(hit(box.left + box.width / 2, box.bottom + 8)).toBe(newThread);
+  // The fork puts New project right below New thread; each keeps its own taps.
+  expect(hit(box.left + box.width / 2, box.bottom + 3)).toBe(newThread);
+  const newProject = page.getByRole("button", { name: "New project", exact: true }).element();
+  const below = newProject.getBoundingClientRect();
+  expect(hit(below.left + below.width / 2, below.top + 1)).toBe(newProject);
   const edge = projects.getBoundingClientRect();
   expect(hit(edge.right - 2, edge.top + edge.height / 2)).toBe(projects);
 });

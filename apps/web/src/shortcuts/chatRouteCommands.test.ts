@@ -1,9 +1,16 @@
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  EnvironmentId,
+  ProjectCollectionId,
+  ProjectCollectionProjectKey,
+  ProjectId,
+} from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import * as commandPalette from "../commandPaletteBus";
 import * as newThread from "../hooks/useHandleNewThread";
+import * as projectCollections from "../hooks/useProjectCollections";
 import * as settings from "../hooks/useSettings";
 import * as storage from "../hooks/useLocalStorage";
 import * as threadActions from "../lib/chatThreadActions";
@@ -92,16 +99,27 @@ describe("new thread commands", () => {
     const router = { state: { matches: [] } } as unknown as AnyRouter;
     using stack = new DisposableStack();
     stack.defer(installChatRouteCommands(router));
-    const idleKey = buildSidebarProjectSnapshots({
-      projects: [project("idle")],
-      groupScratchProjects: true,
-      settings: selectProjectGroupingSettings(DEFAULT_CLIENT_SETTINGS),
-      primaryEnvironmentId: null,
-      resolveEnvironmentLabel: () => null,
-    })[0]!.projectKey;
+    // The fork's sidebar filters by collection, so that scope decides and upstream's keys do not.
+    const idleKey = ProjectCollectionProjectKey.make(
+      `physical:${JSON.stringify(["local", "/projects/idle"])}`,
+    );
+    const workId = ProjectCollectionId.make("c65373e8-36f4-4eca-8b3a-5d8edf14c9cb");
+    using _document = vi
+      .spyOn(projectCollections, "readProjectCollectionsDocument")
+      .mockReturnValue({
+        schemaVersion: 1,
+        collections: [
+          {
+            id: workId,
+            name: "Work",
+            visual: { kind: "lucide", name: "briefcase", color: "blue" },
+          },
+        ],
+        assignments: [{ projectKey: idleKey, collectionId: workId }],
+      });
     const previous = useUiStateStore.getState();
     stack.defer(() => useUiStateStore.setState(previous, true));
-    useUiStateStore.setState({ sidebarProjectScopeKeys: [idleKey] });
+    useUiStateStore.setState({ projectCollectionScope: { kind: "project", projectKey: idleKey } });
 
     const start = () =>
       register.mock.calls[0]![0]["chat.new"]!({
@@ -112,6 +130,29 @@ describe("new thread commands", () => {
     start();
     expect(openPicker).not.toHaveBeenCalled();
     expect(handleNewThread).toHaveBeenCalledWith({ environmentId: "local", projectId: "idle" });
+
+    handleNewThread.mockClear();
+    useUiStateStore.setState({
+      projectCollectionScope: { kind: "collection", collectionId: workId },
+    });
+    start();
+    expect(handleNewThread).toHaveBeenCalledWith({ environmentId: "local", projectId: "idle" });
+
+    handleNewThread.mockClear();
+    const activeKey = buildSidebarProjectSnapshots({
+      projects: [project("active")],
+      groupScratchProjects: true,
+      settings: selectProjectGroupingSettings(DEFAULT_CLIENT_SETTINGS),
+      primaryEnvironmentId: null,
+      resolveEnvironmentLabel: () => null,
+    })[0]!.projectKey;
+    useUiStateStore.setState({
+      projectCollectionScope: { kind: "all" },
+      sidebarProjectScopeKeys: [activeKey],
+    });
+    start();
+    expect(handleNewThread).not.toHaveBeenCalled();
+    expect(openPicker).toHaveBeenCalledWith({ open: "new-thread-in" });
 
     const remote = { ...project("remote"), environmentId: EnvironmentId.make("studio") };
     _projects.mockReturnValue([project("idle"), remote]);

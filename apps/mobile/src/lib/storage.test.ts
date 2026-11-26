@@ -1,4 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
+import { sanitizeProjectCollectionScope } from "@t3tools/client-runtime/state/project-collections";
+import {
+  DEFAULT_PROJECT_COLLECTIONS_DOCUMENT,
+  EnvironmentId,
+  ProjectCollectionId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { beforeEach, vi } from "vite-plus/test";
@@ -137,6 +143,187 @@ describe("mobile connection storage", () => {
         expect(yield* loadPreferences).toEqual(expected);
         expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual(expected);
       }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("persists thread list shelf preferences", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* savePreferencesPatch({
+          threadListSettledShelfExpanded: false,
+          threadListSnoozedShelfExpanded: true,
+          threadListWorkingShelfExpanded: true,
+          workingShelfEnabled: true,
+        }),
+      ).toEqual({
+        threadListSettledShelfExpanded: false,
+        threadListSnoozedShelfExpanded: true,
+        threadListWorkingShelfExpanded: true,
+        workingShelfEnabled: true,
+      });
+
+      const expected = {
+        threadListSettledShelfExpanded: false,
+        threadListSnoozedShelfExpanded: true,
+        threadListWorkingShelfExpanded: true,
+        workingShelfEnabled: true,
+      };
+      expect(yield* loadPreferences).toEqual(expected);
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual(expected);
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect(
+    "round-trips every collection scope and the preferred reference independently",
+    () =>
+      Effect.gen(function* () {
+        const collectionId = ProjectCollectionId.make("c65373e8-36f4-4eca-8b3a-5d8edf14c9cb");
+        const referenceId = EnvironmentId.make("environment-a");
+        const scopes = [
+          { kind: "all" },
+          { kind: "collection", collectionId },
+          { kind: "unfiled" },
+          { kind: "project", projectKey: "repository:acme/work" },
+        ] as const;
+
+        for (const projectCollectionScope of scopes) {
+          yield* savePreferencesPatch({
+            projectCollectionScope,
+            projectCollectionsPreferredReferenceEnvironmentId: referenceId,
+          });
+          expect(yield* loadPreferences).toMatchObject({
+            projectCollectionScope,
+            projectCollectionsPreferredReferenceEnvironmentId: referenceId,
+          });
+        }
+      }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect(
+    "sanitizes malformed collection preferences and composes with stale-scope fallback",
+    () =>
+      Effect.gen(function* () {
+        mocks.setPreferencesJson(
+          JSON.stringify({
+            baseFontSize: 17,
+            projectCollectionScope: { kind: "collection", collectionId: "" },
+            projectCollectionsPreferredReferenceEnvironmentId: 42,
+          }),
+          10,
+        );
+
+        expect(yield* loadPreferences.pipe(Effect.provide(PreferencesLayer))).toEqual({
+          baseFontSize: 17,
+          projectCollectionScope: { kind: "all" },
+          projectCollectionsPreferredReferenceEnvironmentId: null,
+        });
+
+        const staleId = ProjectCollectionId.make("9ca527c9-9717-46fc-bdb9-d93cdde97fe0");
+        mocks.setPreferencesJson(
+          JSON.stringify({
+            projectCollectionScope: { kind: "collection", collectionId: staleId },
+          }),
+          20,
+        );
+        const stale = yield* loadPreferences.pipe(Effect.provide(PreferencesLayer));
+        expect(
+          sanitizeProjectCollectionScope(
+            DEFAULT_PROJECT_COLLECTIONS_DOCUMENT,
+            stale.projectCollectionScope ?? { kind: "all" },
+          ),
+        ).toEqual({ kind: "all" });
+
+        mocks.setPreferencesJson(
+          JSON.stringify({
+            projectCollectionScope: { kind: "project", projectKey: " repository:acme/work " },
+          }),
+          30,
+        );
+        expect(yield* loadPreferences.pipe(Effect.provide(PreferencesLayer))).toEqual({
+          projectCollectionScope: { kind: "all" },
+        });
+      }),
+  );
+
+  it.effect("drops legacy and invalid thread list shelf expansion preferences", () =>
+    Effect.gen(function* () {
+      mocks.setPreferencesJson(
+        JSON.stringify({
+          baseFontSize: 17,
+          threadListV2SettledShelfExpanded: true,
+          threadListV2SnoozedShelfExpanded: true,
+          threadListSettledShelfExpanded: "false",
+          threadListSnoozedShelfExpanded: 1,
+        }),
+        10,
+      );
+
+      expect(yield* loadPreferences).toEqual({ baseFontSize: 17 });
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("keeps valid list filters and drops malformed ones", () =>
+    Effect.gen(function* () {
+      const threadListFilters = { environmentId: "environment-1", projectKey: null };
+      const pullRequestListFilters = {
+        environmentId: null,
+        controls: {
+          "": {
+            state: "all",
+            involvement: "reviewing",
+            filters: { labels: [["size:S"]] },
+            sort: "oldest",
+          },
+        },
+      };
+      mocks.setPreferencesJson(JSON.stringify({ threadListFilters, pullRequestListFilters }), 10);
+      expect(yield* loadPreferences.pipe(Effect.provide(PreferencesLayer))).toEqual({
+        threadListFilters,
+        pullRequestListFilters,
+      });
+
+      mocks.setPreferencesJson(
+        JSON.stringify({
+          threadListFilters: { environmentId: 1, projectKey: null },
+          pullRequestListFilters: { environmentId: null, controls: { "": { sort: "newest" } } },
+        }),
+        11,
+      );
+      expect(yield* loadPreferences.pipe(Effect.provide(PreferencesLayer))).toEqual({});
+    }),
+  );
+
+  it.effect("reconciles fallback preferences after SQLite recovers", () =>
+    Effect.gen(function* () {
+      mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 15 }), 10);
+      yield* setSecureItem(
+        "t3code.preferences.fallback",
+        JSON.stringify({
+          payload: JSON.stringify({ baseFontSize: 19 }),
+          updatedAt: 20,
+        }),
+      );
+
+      expect(yield* loadPreferences).toEqual({ baseFontSize: 19 });
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 19 });
+      expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("ignores a stale fallback when its previous deletion failed", () =>
+    Effect.gen(function* () {
+      mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 21 }), 30);
+      yield* setSecureItem(
+        "t3code.preferences.fallback",
+        JSON.stringify({
+          payload: JSON.stringify({ baseFontSize: 19 }),
+          updatedAt: 20,
+        }),
+      );
+
+      expect(yield* loadPreferences).toEqual({ baseFontSize: 21 });
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 21 });
+      expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
+    }).pipe(Effect.provide(PreferencesLayer)),
   );
 
   it.effect("reads a fresh install's empty preferences once and saves its first toggle once", () =>

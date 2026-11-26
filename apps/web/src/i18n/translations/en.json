@@ -19171,6 +19171,13 @@
   "d797fbfe831c7e34": "Open all environments",
   "f8b3f2e302dc515d": "Environment scope",
   "6cecf6b05caea42f": "No environments",
+  "2cc08647bf57a097": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " environment"], "other": [["count"], " environments"] }
+    ]
+  ],
   "51bac5d7ec223674": "All environments",
   "6a89b55580e58502": "Search environments",
   "70443e30b2fc80c8": "Checkout scope",
@@ -23654,5 +23661,9 @@
   "c92bbabf1eecd3d7": "T3 Connect join requests",
   "af82430ae1f4707a": "Show a notification when a machine asks to join. Dismissing or rejecting a request silences new notifications for 24 hours.",
   "01a419e11bbdf6df": "Add machine",
-  "db97f5806fa2df30": "Reported name"
+  "db97f5806fa2df30": "Reported name",
+  "5c2036a9f7edfd15": "Collection icons",
+  "11c8e04b5552878d": "Collection emojis",
+  "e3807efeed689895": "Choose collection icon",
+  "583a483902ccc5c6": "Pick an icon and color, or use an emoji."
 }

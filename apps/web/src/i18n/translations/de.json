@@ -19465,6 +19465,9 @@
   "d797fbfe831c7e34": "Alle Umgebungen öffnen",
   "f8b3f2e302dc515d": "Umgebungsbereich",
   "6cecf6b05caea42f": "Keine Umgebungen",
+  "2cc08647bf57a097": [
+    ["count", "plural", { "one": [["count"], " Umgebung"], "other": [["count"], " Umgebungen"] }]
+  ],
   "51bac5d7ec223674": "Alle Umgebungen",
   "6a89b55580e58502": "Umgebungen durchsuchen",
   "70443e30b2fc80c8": "Checkout-Bereich",
@@ -24034,5 +24037,9 @@
   "c92bbabf1eecd3d7": "Beitrittsanfragen für T3 Connect",
   "af82430ae1f4707a": "Benachrichtigen, wenn eine Maschine beitreten möchte. Wenn du die Benachrichtigung schließt oder die Anfrage ablehnst, erhältst du 24 Stunden lang keine neuen Benachrichtigungen.",
   "01a419e11bbdf6df": "Maschine hinzufügen",
-  "db97f5806fa2df30": "Gemeldeter Name"
+  "db97f5806fa2df30": "Gemeldeter Name",
+  "5c2036a9f7edfd15": "Sammlungssymbole",
+  "11c8e04b5552878d": "Sammlungs-Emojis",
+  "e3807efeed689895": "Sammlungssymbol auswählen",
+  "583a483902ccc5c6": "Wähle ein Symbol und eine Farbe oder verwende ein Emoji."
 }

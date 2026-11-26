@@ -19285,6 +19285,9 @@
   "d797fbfe831c7e34": "Öppna alla miljöer",
   "f8b3f2e302dc515d": "Miljöomfång",
   "6cecf6b05caea42f": "Inga miljöer",
+  "2cc08647bf57a097": [
+    ["count", "plural", { "one": [["count"], " miljö"], "other": [["count"], " miljöer"] }]
+  ],
   "51bac5d7ec223674": "Alla miljöer",
   "6a89b55580e58502": "Sök miljöer",
   "70443e30b2fc80c8": "Utcheckningsomfång",
@@ -23795,5 +23798,9 @@
   "c92bbabf1eecd3d7": "Förfrågningar om att gå med i T3 Connect",
   "af82430ae1f4707a": "Visa en avisering när en maskin vill ansluta. Om du stänger aviseringen eller avslår förfrågan tystas nya aviseringar i 24 timmar.",
   "01a419e11bbdf6df": "Lägg till maskin",
-  "db97f5806fa2df30": "Rapporterat namn"
+  "db97f5806fa2df30": "Rapporterat namn",
+  "5c2036a9f7edfd15": "Samlingsikoner",
+  "11c8e04b5552878d": "Samlingsemojier",
+  "e3807efeed689895": "Välj samlingsikon",
+  "583a483902ccc5c6": "Välj en ikon och en färg, eller använd en emoji."
 }

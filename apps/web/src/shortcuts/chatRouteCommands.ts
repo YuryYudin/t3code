@@ -27,10 +27,7 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import {
-  buildSidebarProjectSnapshots,
-  resolveSidebarProjectScopeKeys,
-} from "../sidebarProjectGrouping";
+import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { readProjects, readThreadShell } from "../state/entities";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { environmentPresentations } from "../state/presentation";
@@ -40,6 +37,8 @@ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../termina
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { useUiStateStore } from "../uiStateStore";
+import { resolveProjectCollectionScopedProjectKeys } from "../components/Sidebar.logic";
+import { readProjectCollectionsDocument } from "../hooks/useProjectCollections";
 import { type CommandHandler, registerCommands } from "./dispatcher";
 
 const CHAT_ROUTE_ID = "/_chat";
@@ -155,19 +154,26 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         void scratch.startScratchThread(environmentId);
       },
       "chat.new": (event) => {
-        const { sidebarExcludedEnvironmentIds, sidebarProjectScopeKeys } =
+        const { sidebarExcludedEnvironmentIds, projectCollectionScope } =
           useUiStateStore.getState();
         const excludedEnvironmentIds = new Set(sidebarExcludedEnvironmentIds);
         const groups = readProjectGroups(excludedEnvironmentIds);
         const settings = getClientSettings();
-        const scopeKeys = resolveSidebarProjectScopeKeys({
-          groups,
-          keys: sidebarProjectScopeKeys,
-          settings: selectProjectGroupingSettings(settings),
-        });
         const { activeThread, activeDraftThread } = readThreadContext();
         const visibleGroups = pickableProjectGroups(groups);
         const hasEnvironmentFilter = excludedEnvironmentIds.size > 0;
+        // The fork's sidebar filters by collection, so upstream's project scope keys stay unused.
+        const scopedProjectKeys = resolveProjectCollectionScopedProjectKeys({
+          document: readProjectCollectionsDocument(),
+          groups: visibleGroups,
+          projects: readProjects(),
+          scope: projectCollectionScope,
+        });
+        const inScope = (group: (typeof visibleGroups)[number]) =>
+          scopedProjectKeys !== null &&
+          group.memberProjectRefs.some((ref) =>
+            scopedProjectKeys.has(`${ref.environmentId}:${ref.projectId}`),
+          );
         const scopedProjectRef = resolveScopedNewThreadProjectRef({
           shiftKey: false,
           scopedProjectGroups:
@@ -175,7 +181,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
               ? visibleGroups
               : settings.boringSidebarEnabled
                 ? []
-                : visibleGroups.filter((group) => scopeKeys.includes(group.projectKey)),
+                : visibleGroups.filter(inScope),
           viewed: activeThread ?? activeDraftThread,
         });
         if (scopedProjectRef) {

@@ -53,6 +53,12 @@ vi.mock(import("../state/presentation"), async (original) => {
         return environmentIdsAtom as never;
       },
     },
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      get presentationsAtom() {
+        return presentationsAtom as never;
+      },
+    },
   };
 });
 vi.mock(import("../state/threads"), async (original) => {
@@ -107,6 +113,7 @@ import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
+const presentationsAtom = Atom.make<ReadonlyMap<string, unknown>>(new Map());
 const noRequestsAtom = Atom.make<ReadonlyMap<string, "approval" | "user_input">>(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
 const projectsAtom = Atom.make(
@@ -231,8 +238,8 @@ function setup() {
   state.inApp = false;
   state.onlyWhenNeeded = false;
   state.settingsListeners.clear();
-  useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
-  stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
+  useUiStateStore.setState({ projectCollectionScope: { kind: "all" } });
+  stack.defer(() => useUiStateStore.setState({ projectCollectionScope: { kind: "all" } }));
   registry.set(environmentIdsAtom, ["one", "two"]);
   registry.set(noRequestsAtom, new Map());
   state.shells.set("one", shell());
@@ -512,6 +519,11 @@ it("gives each Windows notification for a thread its own tag and closes the prev
   });
 });
 
+// The fork's sidebar filters by collection, so notifications follow that scope rather than
+// upstream's project scope keys.
+const otherProjectKey = `physical:${JSON.stringify(["one", "/repo/other"])}`;
+const workCollectionId = "c65373e8-36f4-4eca-8b3a-5d8edf14c9cb";
+
 it("follows this tab's project filter without replaying suppressed alerts", async () => {
   await using app = setup();
   app.start();
@@ -519,12 +531,14 @@ it("follows this tab's project filter without replaying suppressed alerts", asyn
     shell({ latestTurn: { turnId, state: "completed", completedAt } });
   const titles = () => TestNotification.sent.map(({ title }) => title);
 
-  useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
+  useUiStateStore.setState({
+    projectCollectionScope: { kind: "project", projectKey: otherProjectKey },
+  });
   state.shells.set("one", completed("turn", "2026-09-13T07:00:01.000Z"));
   expect(titles()).toEqual([]);
   expect(state.sound).not.toHaveBeenCalled();
 
-  useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
+  useUiStateStore.setState({ projectCollectionScope: { kind: "all" } });
   expect(titles()).toEqual([]);
 
   state.shells.set(
@@ -535,14 +549,16 @@ it("follows this tab's project filter without replaying suppressed alerts", asyn
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(titles()).toEqual(["Thread completed"]);
 
-  useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
+  useUiStateStore.setState({
+    projectCollectionScope: { kind: "project", projectKey: otherProjectKey },
+  });
   expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
   expect(state.badge).toHaveBeenLastCalledWith(0);
 });
 
-it("notifies like the sidebar when the filtered project has not loaded", async () => {
+it("ignores upstream's project scope keys, which the fork's sidebar does not show", async () => {
   await using app = setup();
-  useUiStateStore.setState({ sidebarProjectScopeKeys: ["offline:/repo/elsewhere"] });
+  useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
   app.start();
   state.shells.set(
     "one",
@@ -552,4 +568,52 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
   );
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
+});
+
+it("follows this window's collection once its Collections document arrives", async () => {
+  await using app = setup();
+  useUiStateStore.setState({
+    projectCollectionScope: { kind: "collection", collectionId: workCollectionId as never },
+  });
+  app.start();
+
+  // Like the sidebar, a collection whose document has not loaded shows every project.
+  state.shells.set(
+    "one",
+    shell({
+      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
+    }),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+
+  registry.set(
+    presentationsAtom,
+    new Map([
+      [
+        "one",
+        {
+          connection: { phase: "connected" },
+          serverConfig: {
+            environment: { capabilities: { projectCollections: true } },
+            settings: {
+              projectCollections: {
+                schemaVersion: 1,
+                collections: [
+                  {
+                    id: workCollectionId,
+                    name: "Work",
+                    visual: { kind: "lucide", name: "briefcase", color: "blue" },
+                  },
+                ],
+                assignments: [{ projectKey: otherProjectKey, collectionId: workCollectionId }],
+              },
+            },
+          },
+        },
+      ],
+    ]),
+  );
+  expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
 });
