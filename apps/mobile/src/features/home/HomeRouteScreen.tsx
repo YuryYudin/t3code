@@ -1,22 +1,27 @@
+import { resolveScratchProjectScopeKey } from "@t3tools/client-runtime/state/project-grouping";
 import { uuidv4 } from "../../lib/uuid";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
-import { use } from "react";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
+import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import { useMemo, useState } from "react";
-import { Platform } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
+import { DEFAULT_PROJECT_COLLECTIONS_DOCUMENT } from "@t3tools/contracts";
+import type { ProjectCollectionScope } from "@t3tools/client-runtime/state/project-collections";
+import { AsyncResult } from "effect/reactivity";
+import { use, useCallback, useEffect, useMemo, useState } from "react";
+import { Modal, Platform } from "react-native";
 
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { useThreadSearchHistory } from "./useThreadSearchHistory";
 
 import { useProjects } from "../../state/entities";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import {
   searchThreadShellsAtom,
   steadyNavigationThreadShellsAtom,
   useThreadListOnScreen,
 } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useLaunchingThreads, usePendingNewTasks } from "../../state/use-pending-new-tasks";
 import { useWorkspaceState } from "../../state/workspace";
 import {
@@ -32,10 +37,11 @@ import {
   useHomeRouteVisible,
 } from "./home-route-visibility";
 import {
-  buildHomeProjectScopes,
-  resolveHomeProjectFilterScope,
-  sortHomeProjectScopes,
-} from "./homeThreadList";
+  buildMobileProjectCollectionsModel,
+  mobileProjectCollectionScopeKey,
+} from "./mobileProjectCollections";
+import { ProjectCollectionsSheet } from "../projects/ProjectCollectionsSheet";
+import { useProjectCollections } from "../projects/useProjectCollections";
 import { usePendingTaskListActions } from "./usePendingTaskListActions";
 import { useThreadListActions } from "./useThreadListActions";
 import {
@@ -50,9 +56,31 @@ import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
 
 export function HomeRouteScreen() {
+  const nativePrimaryColumn = use(NativePrimaryColumnContext);
+  const { layout } = useAdaptiveWorkspaceLayout();
+  return layout.usesSplitView && nativePrimaryColumn === null ? (
+    <SplitHomeRouteScreen />
+  ) : (
+    <CompactHomeRouteScreen />
+  );
+}
+
+function SplitHomeRouteScreen() {
+  const { startNewTask } = useAdaptiveWorkspaceLayout();
+  const { state: catalogState } = useWorkspaceState();
+  const navigation = useNavigation();
+  return (
+    <WorkspaceListEmptyDetail
+      hasConnections={catalogState.hasConnections}
+      onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
+      onStartNewTask={startNewTask}
+    />
+  );
+}
+
+function CompactHomeRouteScreen() {
   const gt = useGT();
   const m = useMessages();
-  const nativePrimaryColumn = use(NativePrimaryColumnContext);
   const { layout, setPrimarySidebarSearchQuery, startNewTask } = useAdaptiveWorkspaceLayout();
   const { primarySidebarSearchQuery } = useWorkspacePaneState();
   const selectDetail = useSelectWorkspaceDetail();
@@ -66,9 +94,7 @@ export function HomeRouteScreen() {
   // From the query, not its setters, which the native search bar and recents bypass. Results
   // read live rows, so the held list is off screen and catches up meanwhile.
   const searching = searchQuery.trim().length > 0;
-  useThreadListOnScreen(
-    visible && !searching && (!layout.usesSplitView || Boolean(nativePrimaryColumn)),
-  );
+  useThreadListOnScreen(visible && !searching);
   const threads = useLaunchingThreads(
     useAtomValueWhileVisible(
       searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,
@@ -97,17 +123,25 @@ export function HomeRouteScreen() {
   };
   const handleSelectThread = (thread: EnvironmentThreadShell) =>
     selectThreadRoute({ environmentId: String(thread.environmentId), threadId: String(thread.id) });
-  const handleNewThreadOnBranch = (thread: EnvironmentThreadShell) => {
-    selectThreadRoute({
-      draft: {
-        requestId: uuidv4(),
-        environmentId: String(thread.environmentId),
-        projectId: String(thread.projectId),
-        branch: thread.branch,
-        worktreePath: thread.worktreePath,
-      },
-    });
-  };
+  const [projectCollectionsOpen, setProjectCollectionsOpen] = useState(false);
+  const [scopeOverride, setScopeOverride] = useState<ProjectCollectionScope | null>(null);
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const projectCollections = useProjectCollections();
+  const handleNewThreadOnBranch = useCallback(
+    (thread: EnvironmentThreadShell) => {
+      selectThreadRoute({
+        draft: {
+          requestId: uuidv4(),
+          environmentId: String(thread.environmentId),
+          projectId: String(thread.projectId),
+          branch: thread.branch,
+          worktreePath: thread.worktreePath,
+        },
+      });
+    },
+    [selectThreadRoute],
+  );
 
   const {
     archiveThread,
@@ -126,7 +160,10 @@ export function HomeRouteScreen() {
   const pendingTasks = usePendingNewTasks();
   const { openPendingTask, confirmDeletePendingTask } =
     usePendingTaskListActions(selectThreadRoute);
-  const environments = homeListFilterEnvironments(workspaceEnvironments);
+  const environments = useMemo(
+    () => homeListFilterEnvironments(workspaceEnvironments),
+    [workspaceEnvironments],
+  );
   const availableEnvironmentIds = useMemo(
     () => new Set(environments.map((environment) => environment.environmentId)),
     [environments],
@@ -134,49 +171,110 @@ export function HomeRouteScreen() {
   const {
     options: listOptions,
     setSelectedEnvironmentId,
-    setSelectedProjectKey,
+    setSelectedProjectKey: setHomeSelectedProjectKey,
   } = useHomeListOptions(availableEnvironmentIds);
   const selectedEnvironmentId = listOptions.selectedEnvironmentId;
-  const projectScopes = useMemo(
+  const storedProjectCollectionScope = AsyncResult.isSuccess(preferencesResult)
+    ? (preferencesResult.value.projectCollectionScope ?? ({ kind: "all" } as const))
+    : ({ kind: "all" } as const);
+  const requestedProjectCollectionScope = scopeOverride ?? storedProjectCollectionScope;
+  const resolvedProjectCollectionScope = useMemo<ProjectCollectionScope>(() => {
+    if (requestedProjectCollectionScope.kind !== "project") {
+      return requestedProjectCollectionScope;
+    }
+    return {
+      kind: "project",
+      projectKey:
+        resolveScratchProjectScopeKey(requestedProjectCollectionScope.projectKey, projects, {
+          sidebarProjectGroupingMode: listOptions.projectGroupingMode,
+          sidebarProjectGroupingOverrides: {},
+        }) ?? requestedProjectCollectionScope.projectKey,
+    };
+  }, [listOptions.projectGroupingMode, projects, requestedProjectCollectionScope]);
+  const projectCollectionModel = useMemo(
     () =>
-      buildHomeProjectScopes(
-        {
-          projects,
-          environmentId: selectedEnvironmentId,
-          projectGroupingMode: listOptions.projectGroupingMode,
-        },
-        m,
-      ),
-    [listOptions.projectGroupingMode, projects, selectedEnvironmentId, m],
-  );
-  const projectFilterOptions = useMemo(
-    () =>
-      pickableProjectGroups(
-        sortHomeProjectScopes({
-          scopes: projectScopes,
-          threads,
-          pendingTasks: [],
-          projectSortOrder: "updated_at",
-        }),
-      ).map((scope) => ({
-        key: scope.key,
-        label: scope.title,
-      })),
-    [projectScopes, threads],
+      buildMobileProjectCollectionsModel({
+        projects,
+        threads,
+        pendingTasks,
+        environmentId: selectedEnvironmentId,
+        projectGroupingMode: listOptions.projectGroupingMode,
+        projectSortOrder: listOptions.projectSortOrder,
+        document: projectCollections.document ?? DEFAULT_PROJECT_COLLECTIONS_DOCUMENT,
+        scope: resolvedProjectCollectionScope,
+        resolve: m,
+      }),
+    [
+      listOptions.projectGroupingMode,
+      listOptions.projectSortOrder,
+      pendingTasks,
+      projectCollections.document,
+      projects,
+      resolvedProjectCollectionScope,
+      selectedEnvironmentId,
+      threads,
+      m,
+    ],
   );
   const selectedProjectKey =
-    resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
-
-  if (layout.usesSplitView && !nativePrimaryColumn) {
-    return (
-      <WorkspaceListEmptyDetail
-        hasConnections={catalogState.hasConnections}
-        onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
-        onStartNewTask={startNewTask}
-      />
-    );
-  }
-
+    projectCollectionModel.activeScope.kind === "project"
+      ? projectCollectionModel.activeScope.projectKey
+      : null;
+  const projectFilterOptions = useMemo(
+    () =>
+      projectCollectionModel.projectChoices.map((project) => ({
+        key: project.projectKey,
+        label: project.label,
+      })),
+    [projectCollectionModel.projectChoices],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles the persisted collection scope with the new-task project filter
+  useEffect(() => {
+    const activeProjectKey =
+      projectCollectionModel.activeScope.kind === "project"
+        ? projectCollectionModel.activeScope.projectKey
+        : null;
+    if (
+      AsyncResult.isSuccess(preferencesResult) &&
+      listOptions.selectedProjectKey !== activeProjectKey
+    ) {
+      setHomeSelectedProjectKey(activeProjectKey);
+    }
+    if (projectCollections.document === null) return;
+    if (
+      mobileProjectCollectionScopeKey(requestedProjectCollectionScope) !==
+      mobileProjectCollectionScopeKey(projectCollectionModel.activeScope)
+    ) {
+      setScopeOverride(projectCollectionModel.activeScope);
+      if (AsyncResult.isSuccess(preferencesResult)) {
+        void savePreferences({ projectCollectionScope: projectCollectionModel.activeScope });
+      }
+    }
+  }, [
+    preferencesResult,
+    listOptions.selectedProjectKey,
+    projectCollectionModel.activeScope,
+    projectCollections.document,
+    savePreferences,
+    setHomeSelectedProjectKey,
+    requestedProjectCollectionScope,
+  ]);
+  const setProjectCollectionScope = useCallback(
+    (scope: ProjectCollectionScope) => {
+      setScopeOverride(scope);
+      setHomeSelectedProjectKey(scope.kind === "project" ? scope.projectKey : null);
+      void savePreferences({ projectCollectionScope: scope });
+    },
+    [savePreferences, setHomeSelectedProjectKey],
+  );
+  const setSelectedProjectKey = useCallback(
+    (projectKey: string | null) => {
+      setProjectCollectionScope(
+        projectKey === null ? { kind: "all" } : { kind: "project", projectKey },
+      );
+    },
+    [setProjectCollectionScope],
+  );
   return (
     <AndroidHomeFabLayout onStartNewTask={startNewTask}>
       <>
@@ -190,18 +288,34 @@ export function HomeRouteScreen() {
             accessibilityLabel: gt`Search threads`,
           }}
           filter={{
-            customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
+            customized:
+              selectedEnvironmentId !== null || projectCollectionModel.activeScope.kind !== "all",
             items: buildHomeListFilterMenuItems(
               {
                 environments,
                 projects: projectFilterOptions,
                 selectedEnvironmentId,
                 selectedProjectKey,
+                projectCollectionScope: projectCollectionModel.activeScope,
+                projectCollectionScopeOptions: projectCollectionModel.scopeOptions,
+                projectCollectionsAvailable: projectCollections.document !== null,
+                canManageProjectCollections: projectCollections.document !== null,
                 onEnvironmentChange: setSelectedEnvironmentId,
                 onProjectChange: setSelectedProjectKey,
+                onProjectCollectionScopeChange: setProjectCollectionScope,
+                onManageProjectCollections: () => setProjectCollectionsOpen(true),
               },
               m,
             ),
+          }}
+          collectionStrip={{
+            projectCollectionScope: projectCollectionModel.activeScope,
+            projectCollectionScopeOptions: projectCollectionModel.scopeOptions,
+            projectCollectionsAvailable: projectCollections.document !== null,
+            canManageProjectCollections: projectCollections.document !== null,
+            onProjectCollectionScopeChange: setProjectCollectionScope,
+            onManageProjectCollections: () => setProjectCollectionsOpen(true),
+            onStartNewProject: () => navigation.navigate("AddProject"),
           }}
         />
 
@@ -240,14 +354,17 @@ export function HomeRouteScreen() {
             });
           }}
           onStartNewTask={startNewTask}
-          pendingTasks={pendingTasks}
+          pendingTasks={projectCollectionModel.visiblePendingTasks}
           projectGroupingMode={listOptions.projectGroupingMode}
-          projects={projects}
+          projects={projectCollectionModel.visibleProjects}
           projectSortOrder={listOptions.projectSortOrder}
+          scrollAnchorScopeKey={mobileProjectCollectionScopeKey(
+            projectCollectionModel.activeScope,
+          )}
           searchQuery={searchQuery}
           selectedEnvironmentId={selectedEnvironmentId}
           selectedProjectKey={selectedProjectKey}
-          threads={threads}
+          threads={projectCollectionModel.visibleThreads}
           visible={visible}
           noticeClearance={noticeClearance}
         />
@@ -256,6 +373,18 @@ export function HomeRouteScreen() {
           onOpenThread={selectThreadRoute}
           onClearanceChange={setNoticeClearance}
         />
+        <Modal
+          animationType="slide"
+          onRequestClose={() => setProjectCollectionsOpen(false)}
+          presentationStyle="pageSheet"
+          visible={projectCollectionsOpen && projectCollections.document !== null}
+        >
+          <ProjectCollectionsSheet
+            onClose={() => setProjectCollectionsOpen(false)}
+            projects={projectCollectionModel.projects}
+            sync={projectCollections}
+          />
+        </Modal>
       </>
     </AndroidHomeFabLayout>
   );

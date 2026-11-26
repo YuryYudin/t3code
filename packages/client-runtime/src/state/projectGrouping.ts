@@ -442,17 +442,85 @@ function resolvePhysicalProjects<TProject extends EnvironmentProject>(
     }
   }
 
-  const resolved = new Map<string, ResolvedPhysicalProject<TProject>>();
+  // Logical keys also feed routes and device-local UI state, so preserve their
+  // existing shape unless a repository key actually aliases a physical key.
+  // Internal namespaced buckets prevent that collision from merging members.
+  const bucketKeyByPhysicalKey = new Map<string, string>();
+  const pendingByPhysicalKey = new Map<
+    string,
+    Omit<ResolvedPhysicalProject<TProject>, "logicalKey"> & {
+      readonly logicalKey: string;
+      readonly bucketKey: string;
+    }
+  >();
+  const bucketKeysByLogicalKey = new Map<string, string[]>();
   for (const [physicalProjectKey, physicalProjects] of projectsByPhysicalKey) {
     const winner = physicalProjects.reduce((current, candidate) =>
       shouldReplacePhysicalProjectWinner(current, candidate) ? candidate : current,
     );
     const identitySource = selectProjectIdentitySource(physicalProjects, winner);
+    const groupingMode = resolveProjectGroupingMode(winner, settings);
     const logicalKey = deriveLogicalProjectKey(identitySource, {
-      groupingMode: resolveProjectGroupingMode(winner, settings),
+      groupingMode,
       groupScratchProjects,
     });
-    resolved.set(physicalProjectKey, { physicalProjectKey, winner, identitySource, logicalKey });
+    const bucketKind =
+      groupScratchProjects && identitySource.isScratch
+        ? "scratch"
+        : groupingMode !== "separate" && identitySource.repositoryIdentity?.canonicalKey
+          ? "repository"
+          : "physical";
+    const bucketKey = JSON.stringify([bucketKind, logicalKey]);
+    bucketKeyByPhysicalKey.set(physicalProjectKey, bucketKey);
+    pendingByPhysicalKey.set(physicalProjectKey, {
+      physicalProjectKey,
+      winner,
+      identitySource,
+      logicalKey,
+      bucketKey,
+    });
+    const logicalKeyBuckets = bucketKeysByLogicalKey.get(logicalKey);
+    if (logicalKeyBuckets) {
+      if (!logicalKeyBuckets.includes(bucketKey)) logicalKeyBuckets.push(bucketKey);
+    } else {
+      bucketKeysByLogicalKey.set(logicalKey, [bucketKey]);
+    }
+  }
+
+  const resolvedKeyByBucketKey = new Map<string, string>();
+  const occupiedGroupKeys = new Set<string>();
+  for (const entry of pendingByPhysicalKey.values()) {
+    if (bucketKeysByLogicalKey.get(entry.logicalKey)?.length === 1) {
+      resolvedKeyByBucketKey.set(entry.bucketKey, entry.logicalKey);
+      occupiedGroupKeys.add(entry.logicalKey);
+    }
+  }
+  const collidingBucketKeys = Array.from(new Set(bucketKeyByPhysicalKey.values()))
+    .filter((bucketKey) => !resolvedKeyByBucketKey.has(bucketKey))
+    .sort();
+  for (const bucketKey of collidingBucketKeys) {
+    let suffix = 0;
+    let resolvedKey: string;
+    do {
+      resolvedKey = JSON.stringify([
+        "t3-project-group",
+        bucketKey,
+        ...(suffix === 0 ? [] : [suffix]),
+      ]);
+      suffix += 1;
+    } while (occupiedGroupKeys.has(resolvedKey));
+    resolvedKeyByBucketKey.set(bucketKey, resolvedKey);
+    occupiedGroupKeys.add(resolvedKey);
+  }
+
+  const resolved = new Map<string, ResolvedPhysicalProject<TProject>>();
+  for (const [physicalProjectKey, entry] of pendingByPhysicalKey) {
+    resolved.set(physicalProjectKey, {
+      physicalProjectKey,
+      winner: entry.winner,
+      identitySource: entry.identitySource,
+      logicalKey: resolvedKeyByBucketKey.get(entry.bucketKey)!,
+    });
   }
   return resolved;
 }

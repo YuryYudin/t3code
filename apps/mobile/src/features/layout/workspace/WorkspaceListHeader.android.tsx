@@ -4,6 +4,7 @@ import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { BackHandler, Keyboard, type TextInputInstance } from "react-native";
 
 import { AppBar } from "../../../components/ui/AppBar";
+import { ProjectCollectionScopeStrip } from "../../home/ProjectCollectionScopeStrip";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
@@ -69,48 +70,51 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   }, [closeSearch, searching, listFocused, navigation, isTabActive]);
 
   return (
-    <AppBar
-      title="T3 Code"
-      titleContent={
-        <WorkspaceBrandTitle
-          accessibilityLabel={props.accessibilityLabel}
-          onOpenEnvironments={props.onOpenEnvironments}
-        />
-      }
-      search={{
-        inputRef: searchInputRef,
-        value: search.value,
-        onChangeText: onSearchQueryChange,
-        placeholder: search.placeholder,
-        accessibilityLabel: search.accessibilityLabel,
-        active: searching,
-        onOpen: openSearch,
-        onClose: closeSearch,
-        onSubmit: () => searchHistory.remember(search.value),
-        onClear: () => searchHistory.remember(search.value),
-      }}
-      menus={
-        connectionState.hasConnections
-          ? [
-              {
-                title: gt`Filter threads`,
-                icon: workspaceListFilterIcon(props.filter.customized),
-                items: [
-                  ...props.filter.items,
-                  ...(searchHistory.menu
-                    ? [
-                        {
-                          id: "search-history",
-                          title: searchHistory.menu.title,
-                          items: searchHistory.menu.items,
-                        },
-                      ]
-                    : []),
-                ],
-              },
-            ]
-          : undefined
-      }
-    />
+    <>
+      <AppBar
+        title="T3 Code"
+        titleContent={
+          <WorkspaceBrandTitle
+            accessibilityLabel={props.accessibilityLabel}
+            onOpenEnvironments={props.onOpenEnvironments}
+          />
+        }
+        search={{
+          inputRef: searchInputRef,
+          value: search.value,
+          onChangeText: onSearchQueryChange,
+          placeholder: search.placeholder,
+          accessibilityLabel: search.accessibilityLabel,
+          active: searching,
+          onOpen: openSearch,
+          onClose: closeSearch,
+          onSubmit: () => searchHistory.remember(search.value),
+          onClear: () => searchHistory.remember(search.value),
+        }}
+        menus={
+          connectionState.hasConnections
+            ? [
+                {
+                  title: gt`Filter threads`,
+                  icon: workspaceListFilterIcon(props.filter.customized),
+                  items: [
+                    ...props.filter.items,
+                    ...(searchHistory.menu
+                      ? [
+                          {
+                            id: "search-history",
+                            title: searchHistory.menu.title,
+                            items: searchHistory.menu.items,
+                          },
+                        ]
+                      : []),
+                  ],
+                },
+              ]
+            : undefined
+        }
+      />
+      {props.collectionStrip ? <ProjectCollectionScopeStrip {...props.collectionStrip} /> : null}
+    </>
   );
 }
