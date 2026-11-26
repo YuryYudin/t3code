@@ -25,6 +25,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { splitSharedServerPatch } from "@t3tools/client-runtime/state/shared-settings";
 import { ensureLocalApi } from "~/localApi";
 import { subscribeBrowserClientSettingsWrites } from "~/clientPersistenceStorage";
 import {
@@ -637,21 +638,31 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
       });
     }
     if (Object.keys(serverPatch).length > 0 && canWriteServerPatch) {
-      if (environmentId) {
-        void persistServerSettings(
-          { environmentId, input: { patch: serverPatch } },
-          options?.onFailed,
-        ).then((result) => {
-          if (result._tag === "Success") options?.onSaved?.();
-        });
-      } else {
-        // Dropping the write silently leaves the control looking saved.
+      const { sharedPatch, localPatch, dedicatedPatch } = splitSharedServerPatch(serverPatch);
+      // Dropping the write silently leaves the control looking saved.
+      const warnUnsaved = (description = m(PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE)) => {
         options?.onFailed?.();
         toastManager.add({
           type: "warning",
           title: m(msg("Setting not saved")),
-          description: m(PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE),
+          description,
         });
+      };
+      if (dedicatedPatch !== undefined) {
+        warnUnsaved("Manage project collections from the collection organizer.");
+      }
+      const environmentPatch = { ...localPatch, ...sharedPatch };
+      if (Object.keys(environmentPatch).length > 0) {
+        if (environmentId) {
+          void persistServerSettings(
+            { environmentId, input: { patch: environmentPatch } },
+            options?.onFailed,
+          ).then((result) => {
+            if (result._tag === "Success") options?.onSaved?.();
+          });
+        } else {
+          warnUnsaved();
+        }
       }
     }
     if (Object.keys(clientPatch).length > 0) {
