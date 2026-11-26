@@ -538,19 +538,71 @@ export interface CatalogBackend {
     sshTunnelClaim?: string,
   ) => Effect.Effect<void, ConnectionTransientError>;
   readonly quarantine?: (raw: string) => Effect.Effect<void, ConnectionTransientError>;
+  readonly changes?: Stream.Stream<void>;
+  readonly withWriteLock?: (
+    effect: Effect.Effect<void, ConnectionTransientError>,
+  ) => Effect.Effect<void, ConnectionTransientError>;
 }
 
-function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
+export function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
   const bridge = window.desktopBridge;
-  if (bridge !== undefined) {
+  const getConnectionCatalog = bridge?.getConnectionCatalog;
+  const setConnectionCatalog = bridge?.setConnectionCatalog;
+  const desktopCatalog = getConnectionCatalog !== undefined && setConnectionCatalog !== undefined;
+  const channelName = `${DATABASE_NAME}:catalog-changed`;
+  const changes = Stream.callback<void>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const notify = () => Queue.offerUnsafe(queue, undefined);
+        const unsubscribe = desktopCatalog
+          ? bridge?.onConnectionCatalogChanged?.(notify)
+          : undefined;
+        const channel =
+          !desktopCatalog && typeof BroadcastChannel !== "undefined"
+            ? new BroadcastChannel(channelName)
+            : undefined;
+        channel?.addEventListener("message", notify);
+        // Also catch up after suspension or a notification missed during startup.
+        window.addEventListener("focus", notify);
+        notify();
+        return () => {
+          unsubscribe?.();
+          channel?.close();
+          window.removeEventListener("focus", notify);
+        };
+      }),
+      (unsubscribe) => Effect.sync(unsubscribe),
+    ),
+  );
+  const locks = window.navigator?.locks;
+  const withWriteLock: CatalogBackend["withWriteLock"] = (effect) =>
+    locks === undefined
+      ? effect
+      : Effect.tryPromise({
+          try: (signal) =>
+            locks.request(`${DATABASE_NAME}:catalog-write`, { signal }, () =>
+              Effect.runPromiseExit(effect, { signal }),
+            ),
+          catch: (cause) => catalogError("save", cause),
+        }).pipe(
+          Effect.flatMap((exit) =>
+            exit._tag === "Success" ? Effect.succeed(exit.value) : Effect.failCause(exit.cause),
+          ),
+        );
+  if (getConnectionCatalog !== undefined && setConnectionCatalog !== undefined) {
     return {
+      changes,
+      withWriteLock,
       read: Effect.tryPromise({
-        try: () => bridge.getConnectionCatalog(),
+        try: () => getConnectionCatalog(),
         catch: (cause) => catalogError("load", cause),
       }),
       write: (raw, sshTunnelClaim) =>
         Effect.tryPromise({
-          try: () => bridge.setConnectionCatalog(raw, sshTunnelClaim),
+          try: () =>
+            sshTunnelClaim === undefined
+              ? setConnectionCatalog(raw)
+              : setConnectionCatalog(raw, sshTunnelClaim),
           catch: (cause) => catalogError("save", cause),
         }).pipe(
           Effect.flatMap((stored) =>
@@ -568,10 +620,23 @@ function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
   }
 
   return {
+    changes,
+    withWriteLock,
     read: readDatabaseValue(database, CATALOG_STORE_NAME, CATALOG_KEY).pipe(
       Effect.map((value) => (typeof value === "string" ? value : null)),
     ),
-    write: (raw) => writeDatabaseValue(database, CATALOG_STORE_NAME, CATALOG_KEY, raw),
+    write: (raw) =>
+      writeDatabaseValue(database, CATALOG_STORE_NAME, CATALOG_KEY, raw).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            if (typeof BroadcastChannel === "undefined") return;
+            const channel = new BroadcastChannel(channelName);
+            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is already scoped to the current origin.
+            channel.postMessage(null);
+            channel.close();
+          }),
+        ),
+      ),
     quarantine: (raw) =>
       writeDatabaseValue(database, CATALOG_STORE_NAME, `${CATALOG_KEY}:corrupt:${Date.now()}`, raw),
   };
@@ -581,6 +646,7 @@ interface CatalogStore {
   readonly read: Effect.Effect<ConnectionCatalogDocumentType, ConnectionTransientError>;
   /** Reads the stored document again, past this tab's cached copy. */
   readonly readStored: Effect.Effect<ConnectionCatalogDocumentType, ConnectionTransientError>;
+  readonly changes: Stream.Stream<void>;
   readonly update: (
     transform: (catalog: ConnectionCatalogDocumentType) => ConnectionCatalogDocumentType,
     sshTunnelClaim?: string,
@@ -637,19 +703,35 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
 
   const read = lock.withPermits(1)(loadUnlocked());
   const readStored = lock.withPermits(1)(loadUnlocked(true));
+  const changes = (backend.changes ?? Stream.empty).pipe(
+    Stream.mapEffect(() =>
+      lock
+        .withPermits(1)(loadUnlocked(true))
+        .pipe(
+          Effect.asVoid,
+          Effect.catch((error) =>
+            Effect.logWarning("Could not refresh saved connections after a catalog change.", {
+              error: error.message,
+            }),
+          ),
+        ),
+    ),
+  );
   const update: CatalogStore["update"] = Effect.fn("web.connectionStorage.updateCatalog")(
     function* (transform, sshTunnelClaim) {
-      yield* lock.withPermits(1)(
+      const write = lock.withPermits(1)(
         Effect.gen(function* () {
+          // A second window may have replaced credentials since our last read.
           const next = transform(yield* loadUnlocked(true));
           yield* backend.write(yield* encodeCatalog(next), sshTunnelClaim);
           yield* Ref.set(state, Option.some(next));
         }),
       );
+      yield* backend.withWriteLock?.(write) ?? write;
     },
   );
 
-  return { read, readStored, update } satisfies CatalogStore;
+  return { read, readStored, changes, update } satisfies CatalogStore;
 });
 
 // The stored names predate the rename and stay, so a tab still on an older version and an
@@ -808,6 +890,7 @@ export const layer = Layer.effectContext(
         Effect.map((document) => document.pinnedEnvironmentIds),
         Effect.mapError((cause) => persistenceError("list-pinned-targets", cause)),
       ),
+      changes: catalog.changes,
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
       register: Effect.fn("Persistence.ConnectionRegistrationStore.register")(
