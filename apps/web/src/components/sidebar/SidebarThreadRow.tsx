@@ -130,6 +130,7 @@ import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Si
 import { useThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
+import { SidebarProjectCollectionDragHandle } from "../SidebarProjectCollections";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
@@ -713,6 +714,10 @@ type SidebarThreadRowProps = {
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
   /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
   preview?: boolean | undefined;
+  projectCollectionDragProjectKey?: string | null;
+  projectCollectionDragProjectLabel?: string | null;
+  onProjectCollectionDragOpen?: (() => void) | undefined;
+  onProjectCollectionDragEnd?: (() => void) | undefined;
 };
 
 // Mounted only while renaming, so each rename starts uncommitted.
@@ -1123,6 +1128,20 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
   const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
   const jumpHintLabel = snoozeMenuOpen ? null : props.jumpLabel;
+  const projectCollectionDragHandle =
+    props.projectCollectionDragProjectKey !== null &&
+    props.projectCollectionDragProjectKey !== undefined &&
+    props.projectCollectionDragProjectLabel !== null &&
+    props.projectCollectionDragProjectLabel !== undefined &&
+    props.onProjectCollectionDragOpen !== undefined &&
+    props.onProjectCollectionDragEnd !== undefined ? (
+      <SidebarProjectCollectionDragHandle
+        projectKey={props.projectCollectionDragProjectKey}
+        projectLabel={props.projectCollectionDragProjectLabel}
+        onOpenPicker={props.onProjectCollectionDragOpen}
+        onDragEnd={props.onProjectCollectionDragEnd}
+      />
+    ) : null;
   const handlePrClick = (event: ReactMouseEvent<HTMLElement>, targetUrl?: string) => {
     const url = targetUrl ?? pr?.url ?? currentLinkedPr?.url;
     if (!url) return;
@@ -1759,6 +1778,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         >
           {/* `contents` keeps one-line rows a single flex row. */}
           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
+            {projectCollectionDragHandle}
             {inFolder ? null : (
               <span
                 className={cn(
@@ -2015,6 +2035,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 LINE_BADGE_ROOM_CLASS_NAME,
               )}
             >
+              {projectCollectionDragHandle}
               {draftIndicator}
               {renderLine("top", topTokens.slice(0, leadingTopTokens))}
               {/* Left of the status slot, the pin would slide when hover swaps the
