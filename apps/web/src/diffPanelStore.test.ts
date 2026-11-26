@@ -1,14 +1,18 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { createForeignStateHandler } from "./lib/crossWindowStorage";
 import {
+  foreignDiffPanelStateSync,
   resolveToolCallDiffTarget,
   selectThreadGitRepositoryPath,
   useDiffPanelSessionStore,
   useDiffPanelStore,
 } from "./diffPanelStore";
+
+const THREAD_REF = scopeThreadRef(EnvironmentId.make("environment-1"), ThreadId.make("thread-1"));
 
 describe("diffPanelStore", () => {
   beforeEach(() => {
@@ -145,5 +149,53 @@ describe("diffPanelStore", () => {
     store.selectGitRepository(other, "/work/api");
     store.removeThread(other);
     expect(repository(other)).toBeNull();
+  });
+});
+
+describe("diffPanelStore cross-window merging", () => {
+  it("adopts another window's threads while defending the one it edited", () => {
+    const refB = scopeThreadRef(EnvironmentId.make("environment-1"), ThreadId.make("thread-2"));
+    const refC = scopeThreadRef(EnvironmentId.make("environment-1"), ThreadId.make("thread-3"));
+    const keyOf = (ref: typeof THREAD_REF) => scopedThreadKey(ref);
+    useDiffPanelStore.setState({
+      byThreadKey: {
+        [keyOf(THREAD_REF)]: { kind: "branch", baseRef: null },
+        [keyOf(refC)]: { kind: "unstaged" },
+      },
+      branchBaseRefByThreadKey: {},
+      gitRepositoryPathByThreadKey: {
+        [keyOf(THREAD_REF)]: "/work/local",
+        [keyOf(refC)]: "/work/stale",
+      },
+    });
+    const handler = createForeignStateHandler(foreignDiffPanelStateSync);
+
+    // This window edits thread A, so it owns that key from here on.
+    useDiffPanelStore.getState().selectGitScope(THREAD_REF, "unstaged");
+
+    handler(
+      JSON.stringify({
+        version: 2,
+        state: {
+          byThreadKey: {
+            [keyOf(THREAD_REF)]: { kind: "branch", baseRef: "main" },
+            [keyOf(refB)]: { kind: "unstaged" },
+          },
+          branchBaseRefByThreadKey: {},
+          gitRepositoryPathByThreadKey: {
+            [keyOf(THREAD_REF)]: "/work/foreign",
+            [keyOf(refB)]: "/work/remote",
+          },
+        },
+      }),
+    );
+
+    const { byThreadKey, gitRepositoryPathByThreadKey } = useDiffPanelStore.getState();
+    expect(byThreadKey[keyOf(THREAD_REF)]).toEqual({ kind: "unstaged" });
+    expect(byThreadKey[keyOf(refB)]).toEqual({ kind: "unstaged" });
+    expect(byThreadKey[keyOf(refC)]).toBeUndefined();
+    expect(gitRepositoryPathByThreadKey[keyOf(THREAD_REF)]).toBe("/work/local");
+    expect(gitRepositoryPathByThreadKey[keyOf(refB)]).toBe("/work/remote");
+    expect(gitRepositoryPathByThreadKey[keyOf(refC)]).toBeUndefined();
   });
 });
