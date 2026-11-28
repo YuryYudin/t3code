@@ -273,7 +273,7 @@ def diagnoseAppleNotarizationAccount() {
         node(label) {
             stage("Notary API: ${label}") {
                 checkout scm
-                withEnv(["PATH=/Users/jenkins/.nvm/versions/node/v24.14.0/bin:${env.PATH}"]) {
+                withEnv(["PATH=${env.HOME}/.nvm/versions/node/v24.14.0/bin:${env.PATH}"]) {
                     if (label == 't3code-macos') {
                         sh 'xcode-select -p; xcrun --find notarytool; xcrun notarytool --version'
                     }
@@ -326,7 +326,8 @@ def buildMac(String slug, String candidateRef, String version, boolean publishRe
                     // The signing setup runs scripts/ensure-apple-developer-id-g2.py from ops.
                     overlayOps()
                     withEnv([
-                        "PATH=/Users/jenkins/.nvm/versions/node/v24.14.0/bin:/Users/jenkins/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:${env.PATH}",
+                        // Toolchains live in the agent account's home: nvm Node 24.14.0 and rustup.
+                        "PATH=${env.HOME}/.nvm/versions/node/v24.14.0/bin:${env.HOME}/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:${env.PATH}",
                         'RUSTUP_TOOLCHAIN=stable',
                         'T3CODE_DESKTOP_UPDATE_REPOSITORY=YuryYudin/t3code',
                         'T3CODE_MACOS_PASSKEYS=false',
