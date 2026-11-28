@@ -249,7 +249,7 @@ def withWorkflowLock(Closure body) {
 }
 
 def checkAppleNotarizationAccount() {
-    node('macos') {
+    node('t3code-macos') {
         stage('Apple notarization account') {
             withCredentials([
                 string(credentialsId: 'apple-api-issuer', variable: 'APPLE_API_ISSUER'),
@@ -269,12 +269,12 @@ def checkAppleNotarizationAccount() {
 
 def diagnoseAppleNotarizationAccount() {
     def failed = false
-    for (label in ['built-in', 'macos']) {
+    for (label in ['built-in', 't3code-macos']) {
         node(label) {
             stage("Notary API: ${label}") {
                 checkout scm
                 withEnv(["PATH=/Users/jenkins/.nvm/versions/node/v24.14.0/bin:${env.PATH}"]) {
-                    if (label == 'macos') {
+                    if (label == 't3code-macos') {
                         sh 'xcode-select -p; xcrun --find notarytool; xcrun notarytool --version'
                     }
                     withCredentials([
@@ -318,7 +318,7 @@ def ensureMacBuildSpace() {
 }
 
 def buildMac(String slug, String candidateRef, String version, boolean publishRelease) {
-    node('macos') {
+    node('t3code-macos') {
         stage("${slug}: macOS arm64 + x64") {
             try {
                 retry(count: 2, conditions: [agent(), nonresumable()]) {
