@@ -369,14 +369,6 @@ export function requiredReleaseAssets(names: ReadonlyArray<string>, version: str
       (name) => name.includes(versionToken) && name.includes("arm64") && name.endsWith(".zip"),
     ],
     [
-      "macOS x64 DMG",
-      (name) => name.includes(versionToken) && name.includes("x64") && name.endsWith(".dmg"),
-    ],
-    [
-      "macOS x64 ZIP",
-      (name) => name.includes(versionToken) && name.includes("x64") && name.endsWith(".zip"),
-    ],
-    [
       "Linux x64 AppImage",
       (name) =>
         name === "t3-code-x86_64.appimage" ||
@@ -403,7 +395,9 @@ export function requiredReleaseAssets(names: ReadonlyArray<string>, version: str
   const missing = required.filter(([, predicate]) => !has(predicate)).map(([label]) => label);
   if (missing.length > 0) throw new Error(`Incomplete release asset set: ${missing.join(", ")}.`);
   if (has((name) => name === "latest-mac-x64.yml")) {
-    throw new Error("The secondary macOS manifest must be merged before publication.");
+    throw new Error(
+      "The fork publishes Apple Silicon macOS builds only; remove the Intel manifest.",
+    );
   }
 }
 

@@ -78,7 +78,7 @@ Create a GitHub multibranch Pipeline for `git@github.com:YuryYudin/t3code.git`, 
 
 - controller and durable state: `built-in` on kubuntu;
 - Linux x64: `linux` (`ggnode*`);
-- macOS arm64 and cross-built x64: `t3code-macos` (`mbook2`, macOS 27 with Xcode 27). Its agent runs as the console user `ggtest` from a LaunchAgent, so builds and tests get a GUI session; Java needs Local Network access in Privacy & Security to reach Jenkins. The macOS stage expects nvm Node 24.14.0 and rustup with `x86_64-apple-darwin` in the agent account's home. Upstream's Apple Speech helper needs Xcode 26 or later, so `mbook` (Xcode 15.4) no longer builds this fork and keeps only the generic `macos` label for other jobs;
+- macOS arm64 (Apple Silicon only; the fork ships no Intel build): `t3code-macos` (`mbook2`, macOS 27 with Xcode 27). Its agent runs as the console user `ggtest` from a LaunchAgent, so builds and tests get a GUI session; Java needs Local Network access in Privacy & Security to reach Jenkins. The macOS stage expects nvm Node 24.14.0 and rustup in the agent account's home. Upstream's Apple Speech helper needs Xcode 26 or later, so `mbook` (Xcode 15.4) no longer builds this fork and keeps only the generic `macos` label for other jobs;
 - Windows x64: `pockeo-windows-1 || pockeo-windows-3`, the workers with the Python, Visual Studio C++ toolset, SDK, and Spectre prerequisites required by the Windows preflight;
 - Android arm64 APK and native compatibility: `ggnode1 || ggnode2`, using their provisioned Java and Android SDK at `$HOME/Android/Sdk`.
 
@@ -142,7 +142,7 @@ The checked-in Collections patch is executable release input, not documentation.
 
 ## Promotion and failure behavior
 
-Releases fail closed. Jenkins verifies the complete artifact set and merged updater manifests while the GitHub release is still a draft, updates `main` with an observed-SHA `--force-with-lease`, then makes the draft non-prerelease and latest. Windows artifacts are intentionally unsigned; both macOS architectures must be Developer ID signed and notarized.
+Releases fail closed. Jenkins verifies the complete artifact set and merged updater manifests while the GitHub release is still a draft, updates `main` with an observed-SHA `--force-with-lease`, then makes the draft non-prerelease and latest. Windows artifacts are intentionally unsigned; the Apple Silicon macOS build must be Developer ID signed and notarized.
 
 Updater manifest sizes and SHA-512 hashes are finalized from the completed artifacts after notarization tickets are stapled. SHA-256 checksums are regenerated afterward, so they describe the exact files published by the release transaction.
 

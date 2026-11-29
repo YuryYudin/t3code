@@ -318,8 +318,6 @@ describe("release asset gate", () => {
   const assets = [
     "T3-Code-0.0.41-1-arm64.dmg",
     "T3-Code-0.0.41-1-arm64.zip",
-    "T3-Code-0.0.41-1-x64.dmg",
-    "T3-Code-0.0.41-1-x64.zip",
     "T3-Code-0.0.41-1-x86_64.AppImage",
     "T3-Code-Setup-0.0.41-1-x64.exe",
     "T3-Code-Fork-0.0.41-1-android-arm64.apk",
@@ -349,7 +347,7 @@ describe("release asset gate", () => {
       ),
     ).toThrow(/Linux x64/);
     expect(() => requiredReleaseAssets([...assets, "latest-mac-x64.yml"], "0.0.41-1")).toThrow(
-      /must be merged/,
+      /Apple Silicon macOS builds only/,
     );
   });
 
@@ -378,9 +376,9 @@ describe("release asset gate", () => {
     const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-assets-"));
     for (const name of assets) NodeFS.writeFileSync(NodePath.join(directory, name), "artifact");
     for (const [name, files] of [
-      ["latest-mac.yml", assets.slice(0, 4)],
-      ["latest-linux.yml", assets.slice(4, 5)],
-      ["latest.yml", assets.slice(5, 6)],
+      ["latest-mac.yml", assets.slice(0, 2)],
+      ["latest-linux.yml", assets.slice(2, 3)],
+      ["latest.yml", assets.slice(3, 4)],
     ] as const) {
       NodeFS.writeFileSync(
         NodePath.join(directory, name),
@@ -418,7 +416,7 @@ describe("release asset gate", () => {
         sha512,
       });
       expect(manifest.extras.sha512).toBe(sha512);
-      expect(manifest.files).toHaveLength(4);
+      expect(manifest.files).toHaveLength(2);
       const checksums = NodeFS.readFileSync(NodePath.join(directory, "SHA256SUMS.txt"), "utf8");
       expect(checksums).toContain(`${evidence.sha256[dmg]}  ${dmg}\n`);
       expect(checksums).toContain(`${evidence.sha256["latest-mac.yml"]}  latest-mac.yml\n`);
@@ -442,7 +440,7 @@ describe("release asset gate", () => {
         manifestPath,
         original.replace("    size: 8", "    size: 8\n    blockMapSize: 164951"),
       );
-      const appImage = assets[4]!;
+      const appImage = assets[2]!;
       const bytes = "AppImage with embedded block map";
       NodeFS.writeFileSync(NodePath.join(directory, appImage), bytes);
       finalizeReleaseAssets(directory, "0.0.41-1");
@@ -462,7 +460,7 @@ describe("release asset gate", () => {
     }
   });
 
-  it("rejects inconsistent manifest versions and incomplete macOS architecture coverage", () => {
+  it("rejects inconsistent manifest versions and macOS manifests missing an artifact", () => {
     const directory = releaseFixture();
     const path = NodePath.join(directory, "latest-mac.yml");
     try {
@@ -473,11 +471,13 @@ describe("release asset gate", () => {
       NodeFS.writeFileSync(
         path,
         serializeUpdateManifest(
-          { ...manifest, files: manifest.files.slice(0, 2) },
+          { ...manifest, files: manifest.files.slice(0, 1) },
           { platformLabel: "macOS" },
         ),
       );
-      expect(() => finalizeReleaseAssets(directory, "0.0.41-1")).toThrow(/missing artifact.*x64/);
+      expect(() => finalizeReleaseAssets(directory, "0.0.41-1")).toThrow(
+        /missing artifact.*arm64\.zip/,
+      );
     } finally {
       NodeFS.rmSync(directory, { recursive: true, force: true });
     }

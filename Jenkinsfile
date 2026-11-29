@@ -319,7 +319,7 @@ def ensureMacBuildSpace() {
 
 def buildMac(String slug, String candidateRef, String version, boolean publishRelease) {
     node('t3code-macos') {
-        stage("${slug}: macOS arm64 + x64") {
+        stage("${slug}: macOS arm64") {
             try {
                 retry(count: 2, conditions: [agent(), nonresumable()]) {
                     checkoutCandidate("candidate-${slug}", candidateRef)
@@ -335,7 +335,6 @@ def buildMac(String slug, String candidateRef, String version, boolean publishRe
                         ensureMacBuildSpace()
                         installWorkspace()
                         sh 'rustup update stable --no-self-update'
-                        sh 'rustup target add x86_64-apple-darwin'
                         def macCredentials = [
                             string(credentialsId: 't3code-clerk-publishable-key', variable: 'T3CODE_CLERK_PUBLISHABLE_KEY'),
                             string(credentialsId: 't3code-clerk-jwt-template', variable: 'T3CODE_CLERK_JWT_TEMPLATE'),
@@ -356,11 +355,10 @@ def buildMac(String slug, String candidateRef, String version, boolean publishRe
                         withCredentials(macCredentials) {
                             sh """
                                 corepack pnpm exec node scripts/build-desktop-artifact.ts --platform mac --target dmg --arch arm64 --build-version ${version} --output-dir artifacts/mac-arm64 ${signingArg} --verbose
-                                corepack pnpm exec node scripts/build-desktop-artifact.ts --platform mac --target dmg --arch x64 --build-version ${version} --output-dir artifacts/mac-x64 ${signingArg} --verbose
                             """
                             if (publishRelease) {
                                 sh '''
-                                for dmg in artifacts/mac-arm64/*.dmg artifacts/mac-x64/*.dmg; do
+                                for dmg in artifacts/mac-arm64/*.dmg; do
                                     xcrun notarytool submit "$dmg" \
                                         --key-id "$APPLE_API_KEY_ID" \
                                         --key "$APPLE_API_KEY" \
@@ -374,16 +372,13 @@ def buildMac(String slug, String candidateRef, String version, boolean publishRe
                         }
                         sh '''
                             test -f artifacts/mac-arm64/latest-mac.yml
-                            test -f artifacts/mac-x64/latest-mac.yml
-                            mv artifacts/mac-x64/latest-mac.yml artifacts/mac-x64/latest-mac-x64.yml
                         '''
                         if (publishRelease) {
                             sh '''
                                 xcrun stapler validate artifacts/mac-arm64/*.dmg
-                                xcrun stapler validate artifacts/mac-x64/*.dmg
                             '''
                         }
-                        stash name: "artifacts-mac-${slug}", includes: 'artifacts/mac-arm64/*,artifacts/mac-x64/*'
+                        stash name: "artifacts-mac-${slug}", includes: 'artifacts/mac-arm64/*'
                     }
                 }
             } finally {
@@ -703,14 +698,12 @@ def runCandidate(Map resolved, String slug, boolean publishRelease) {
                 installWorkspace()
                 sh '''
                     mkdir -p release-complete
-                    for artifact in artifacts/mac-arm64/* artifacts/mac-x64/* artifacts/linux-x64/* artifacts/windows-x64/* artifacts/android/* artifacts/wsl-runtime/*.tar.gz; do
+                    for artifact in artifacts/mac-arm64/* artifacts/linux-x64/* artifacts/windows-x64/* artifacts/android/* artifacts/wsl-runtime/*.tar.gz; do
                         if [ "${artifact##*/}" != builder-debug.yml ]; then
                             cp "$artifact" release-complete/
                         fi
                     done
                     cp scripts/install.sh release-complete/install.sh
-                    node scripts/merge-update-manifests.ts --platform mac release-complete/latest-mac.yml release-complete/latest-mac-x64.yml release-complete/latest-mac.yml
-                    rm release-complete/latest-mac-x64.yml
                     (cd release-complete && find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 shasum -a 256 | sed 's#  ./#  #' > SHA256SUMS.txt)
                     cp release-complete/SHA256SUMS.txt release-complete/SHA256SUMS
                 '''
