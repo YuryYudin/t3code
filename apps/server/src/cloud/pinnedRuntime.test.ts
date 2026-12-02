@@ -15,6 +15,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { cliReleaseIndexPageUrl } from "@t3tools/shared/cliRelease";
 
 import * as ProcessRunner from "../processRunner.ts";
 import {
@@ -608,6 +609,8 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-preview-" });
       const previewVersion = "1.2.4-preview.20261112.4603";
       const previewArchive = `t3-${previewVersion}-linux-x64.tar.gz`;
+      const releaseIndexUrl = cliReleaseIndexPageUrl(1);
+      const releaseAssetBaseUrl = "https://api.github.com/repos/YuryYudin/t3code/releases/assets";
       const checksums = `${yield* archiveHex(archiveBytes)}  ${previewArchive}\n`;
       const requests: Array<{
         readonly url: string;
@@ -620,10 +623,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
           accept: request.headers.accept,
           authorization: request.headers.authorization,
         });
-        if (
-          request.url ===
-          "https://api.github.com/repos/pingdotgg/t3code/releases?per_page=100&page=1"
-        ) {
+        if (request.url === releaseIndexUrl) {
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
@@ -634,11 +634,11 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
                   assets: [
                     {
                       name: "SHA256SUMS",
-                      url: "https://api.github.com/repos/pingdotgg/t3code/releases/assets/101",
+                      url: `${releaseAssetBaseUrl}/101`,
                     },
                     {
                       name: previewArchive,
-                      url: "https://api.github.com/repos/pingdotgg/t3code/releases/assets/102",
+                      url: `${releaseAssetBaseUrl}/102`,
                     },
                   ],
                 },
@@ -646,10 +646,10 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
             ),
           );
         }
-        if (request.url === "https://api.github.com/repos/pingdotgg/t3code/releases/assets/101") {
+        if (request.url === `${releaseAssetBaseUrl}/101`) {
           return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(checksums)));
         }
-        if (request.url === "https://api.github.com/repos/pingdotgg/t3code/releases/assets/102") {
+        if (request.url === `${releaseAssetBaseUrl}/102`) {
           return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(archiveBytes)));
         }
         return Effect.die(`unexpected url ${request.url}`);
@@ -671,17 +671,17 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       assert.equal(paths.entryPath, path.join(paths.versionDir, "t3"));
       assert.deepEqual(requests, [
         {
-          url: "https://api.github.com/repos/pingdotgg/t3code/releases?per_page=100&page=1",
+          url: releaseIndexUrl,
           accept: "application/vnd.github+json",
           authorization: "Bearer gh-secret",
         },
         {
-          url: "https://api.github.com/repos/pingdotgg/t3code/releases/assets/101",
+          url: `${releaseAssetBaseUrl}/101`,
           accept: "application/octet-stream",
           authorization: "Bearer gh-secret",
         },
         {
-          url: "https://api.github.com/repos/pingdotgg/t3code/releases/assets/102",
+          url: `${releaseAssetBaseUrl}/102`,
           accept: "application/octet-stream",
           authorization: "Bearer gh-secret",
         },

@@ -92,7 +92,7 @@ it.effect(
             ? [
                 { tag_name: "v1.2.5", draft: true },
                 { tag_name: "v1.2.5-preview.20261112.4603", draft: true },
-                { tag_name: "v1.2.4" },
+                { tag_name: "v1.2.4-1" },
               ]
             : [{ tag_name: "v1.2.4" }];
         return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(releases)));
@@ -110,7 +110,7 @@ it.effect(
         Effect.provideService(HostProcess.Environment, {}),
         Effect.provideService(HttpClient.HttpClient, httpClient),
       );
-      assert.equal(stableVersion, "1.2.4");
+      assert.equal(stableVersion, "1.2.4-1");
 
       const unauthenticated = yield* resolveNewestVersion("preview").pipe(
         Effect.flip,

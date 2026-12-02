@@ -52,6 +52,8 @@ vi.mock("../layout/workspace/WorkspaceBrandTitle", () => ({
   WorkspaceBrandTitle: "workspace-brand-title",
 }));
 vi.mock("../layout/workspace/WorkspaceTabsContext", () => ({
+  useWorkspaceTabControls: () => null,
+  useWorkspaceTabsSelector: () => undefined,
   useWorkspaceTabs: () => null,
 }));
 vi.mock("../layout/workspace/brand-header-options", () => ({

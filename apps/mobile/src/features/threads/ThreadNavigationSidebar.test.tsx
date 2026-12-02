@@ -36,6 +36,7 @@ const atoms = vi.hoisted(() => ({
   preferences: Symbol("preferences"),
   listEnvironments: Symbol("listEnvironments"),
   steadyThreads: Symbol("steadyThreads"),
+  threadRowPermissions: Symbol("threadRowPermissions"),
 }));
 
 vi.mock("react-native", () => ({
@@ -89,6 +90,7 @@ vi.mock("@effect/atom-react", () => ({
             autoSettleOptOutEnvironmentIds: new Set(),
             pinReorderEnvironmentIds: new Set(),
             activeReorderEnvironmentIds: new Set(),
+            snoozePresetsByEnvironmentId: new Map(),
             titleRegenerationEnvironmentIds: new Set(),
           }
         : atom === atoms.steadyThreads
@@ -104,6 +106,9 @@ vi.mock("../../state/preferences", () => ({
 }));
 vi.mock("../../state/presentation", () => ({
   threadListEnvironmentsAtom: atoms.listEnvironments,
+}));
+vi.mock("../../state/thread-row-permissions-atom", () => ({
+  threadRowPermissionsAtom: atoms.threadRowPermissions,
 }));
 vi.mock("../../state/entities", () => ({
   useProjects: () => runtime.projects,
@@ -194,6 +199,9 @@ vi.mock("../home/home-list-options", () => ({
     setProjectSortOrder: vi.fn(),
     setThreadSortOrder: vi.fn(),
   }),
+}));
+vi.mock("../home/home-route-visibility", () => ({
+  useAtomValueWhileVisible: () => runtime.threads,
 }));
 vi.mock("./use-thread-list-v2-shelf-preferences", () => ({
   useThreadListV2ShelfPreferences: () => ({
@@ -456,6 +464,7 @@ const props = {
   onOpenSettings: vi.fn(),
   onOpenEnvironmentSettings: vi.fn(),
   onOpenPendingTask: runtime.openPendingTask,
+  onOpenThread: vi.fn(),
   onOpenThreadPullRequests: vi.fn(),
   onNewThreadOnBranch: vi.fn(),
   onNewThreadInProject: vi.fn(),
