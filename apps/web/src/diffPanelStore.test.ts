@@ -194,7 +194,7 @@ describe("diffPanelStore cross-window merging", () => {
     expect(byThreadKey[keyOf(THREAD_REF)]).toEqual({ kind: "unstaged" });
     expect(byThreadKey[keyOf(refB)]).toEqual({ kind: "unstaged" });
     expect(byThreadKey[keyOf(refC)]).toBeUndefined();
-    expect(gitRepositoryPathByThreadKey[keyOf(THREAD_REF)]).toBe("/work/local");
+    expect(gitRepositoryPathByThreadKey[keyOf(THREAD_REF)]).toBe("/work/foreign");
     expect(gitRepositoryPathByThreadKey[keyOf(refB)]).toBe("/work/remote");
     expect(gitRepositoryPathByThreadKey[keyOf(refC)]).toBeUndefined();
   });

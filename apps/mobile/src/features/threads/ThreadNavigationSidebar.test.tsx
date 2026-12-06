@@ -15,6 +15,10 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+vi.hoisted(() => {
+  vi.stubGlobal("__DEV__", false);
+});
+
 const runtime = vi.hoisted(() => ({
   os: "android",
   projectCollections: null as ProjectCollectionsView | null,
@@ -35,6 +39,7 @@ const runtime = vi.hoisted(() => ({
 const atoms = vi.hoisted(() => ({
   preferences: Symbol("preferences"),
   listEnvironments: Symbol("listEnvironments"),
+  rowPermissions: Symbol("rowPermissions"),
   steadyThreads: Symbol("steadyThreads"),
 }));
 
@@ -85,15 +90,18 @@ vi.mock("@effect/atom-react", () => ({
             machineByEnvironmentId: new Map(),
             settlementEnvironmentIds: new Set(),
             snoozeEnvironmentIds: new Set(),
+            snoozePresetsByEnvironmentId: new Map(),
             pinningEnvironmentIds: new Set(),
             autoSettleOptOutEnvironmentIds: new Set(),
             pinReorderEnvironmentIds: new Set(),
             activeReorderEnvironmentIds: new Set(),
             titleRegenerationEnvironmentIds: new Set(),
           }
-        : atom === atoms.steadyThreads
-          ? runtime.threads
-          : new Map(),
+        : atom === atoms.rowPermissions
+          ? new Map()
+          : atom === atoms.steadyThreads
+            ? runtime.threads
+            : new Map(),
 }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => runtime.savePreferences,
@@ -104,6 +112,9 @@ vi.mock("../../state/preferences", () => ({
 }));
 vi.mock("../../state/presentation", () => ({
   threadListEnvironmentsAtom: atoms.listEnvironments,
+}));
+vi.mock("../../state/thread-row-permissions-atom", () => ({
+  threadRowPermissionsAtom: atoms.rowPermissions,
 }));
 vi.mock("../../state/entities", () => ({
   useProjects: () => runtime.projects,
@@ -127,6 +138,7 @@ vi.mock("../../state/use-pending-new-tasks", () => ({
   usePendingNewTasks: () => runtime.pendingTasks,
 }));
 vi.mock("../../state/use-thread-outbox", () => ({ useQueuedThreadKeys: () => new Set() }));
+vi.mock("../../state/active-new-task", () => ({ useActiveNewTask: () => null }));
 vi.mock("../../state/thread-pr-demand", () => ({
   ThreadPrDemandProvider: ({ children }: { readonly children?: ReactNode }) => children,
 }));
@@ -195,6 +207,9 @@ vi.mock("../home/home-list-options", () => ({
     setThreadSortOrder: vi.fn(),
   }),
 }));
+vi.mock("../home/home-route-visibility", () => ({
+  useAtomValueWhileVisible: () => runtime.threads,
+}));
 vi.mock("./use-thread-list-v2-shelf-preferences", () => ({
   useThreadListV2ShelfPreferences: () => ({
     loaded: true,
@@ -216,6 +231,9 @@ vi.mock("../home/usePendingTaskListActions", () => ({
 vi.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({
   useSelectWorkspaceDetail: () => vi.fn(),
 }));
+vi.mock("../layout/workspace/WorkspaceTabsContext", () => ({
+  useWorkspaceTabControls: () => null,
+}));
 vi.mock("../home/useThreadListActions", () => ({
   useThreadListActions: () => ({
     archiveThread: vi.fn(),
@@ -232,6 +250,9 @@ vi.mock("../home/useThreadListActions", () => ({
 }));
 vi.mock("../keyboard/hardwareKeyboardCommands", () => ({
   useHardwareKeyboardCommand: vi.fn(),
+}));
+vi.mock("../home/useThreadSearchHistory", () => ({
+  useThreadSearchHistory: () => ({ remember: vi.fn(), menu: null }),
 }));
 vi.mock("../home/thread-swipe-actions", () => ({
   SwipeableScrollGateProvider: ({ children }: { readonly children?: unknown }) => children,
@@ -456,6 +477,7 @@ const props = {
   onOpenSettings: vi.fn(),
   onOpenEnvironmentSettings: vi.fn(),
   onOpenPendingTask: runtime.openPendingTask,
+  onOpenThread: vi.fn(),
   onOpenThreadPullRequests: vi.fn(),
   onNewThreadOnBranch: vi.fn(),
   onNewThreadInProject: vi.fn(),

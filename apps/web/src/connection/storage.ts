@@ -538,7 +538,7 @@ export interface CatalogBackend {
   ) => Effect.Effect<void, ConnectionTransientError>;
 }
 
-function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
+export function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
   const bridge = window.desktopBridge;
   const getConnectionCatalog = bridge?.getConnectionCatalog;
   const setConnectionCatalog = bridge?.setConnectionCatalog;
