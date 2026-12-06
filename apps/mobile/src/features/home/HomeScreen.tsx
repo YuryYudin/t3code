@@ -140,6 +140,7 @@ interface HomeScreenProps {
   readonly searchQuery: string;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
+  readonly scrollAnchorScopeKey: string;
   readonly projectSortOrder: HomeProjectSortOrder;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
   readonly onSearchQueryChange: (query: string) => void;
@@ -556,7 +557,7 @@ export function HomeScreen(props: HomeScreenProps) {
       activeNewTask === null &&
       shelfPreferencesLoaded,
     props.selectedEnvironmentId,
-    v2ScopedProjectGroup?.key ?? null,
+    props.scrollAnchorScopeKey,
     () => listRef.current?.getState(),
   );
   useThreadJumpShortcuts(threadListV2Items, selectThread, props.onSelectPendingTask);

@@ -77,6 +77,7 @@ vi.mock("../../state/entities", () => ({
 }));
 vi.mock("../../state/threads", () => ({
   steadyNavigationThreadShellsAtom: Symbol("steadyNavigationThreadShellsAtom"),
+  useThreadListOnScreen: () => undefined,
 }));
 vi.mock("../../state/use-pending-new-tasks", () => ({
   useLaunchingThreads: (threads: unknown) => threads,

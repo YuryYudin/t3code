@@ -245,6 +245,7 @@ function CompactHomeRouteScreen() {
       mobileProjectCollectionScopeKey(requestedProjectCollectionScope) !==
       mobileProjectCollectionScopeKey(projectCollectionModel.activeScope)
     ) {
+      // oxlint-disable-next-line react/set-state-in-effect -- the authoritative document invalidated the optimistic scope
       setScopeOverride(projectCollectionModel.activeScope);
       if (AsyncResult.isSuccess(preferencesResult)) {
         void savePreferences({ projectCollectionScope: projectCollectionModel.activeScope });
@@ -358,9 +359,7 @@ function CompactHomeRouteScreen() {
           projectGroupingMode={listOptions.projectGroupingMode}
           projects={projectCollectionModel.visibleProjects}
           projectSortOrder={listOptions.projectSortOrder}
-          scrollAnchorScopeKey={mobileProjectCollectionScopeKey(
-            projectCollectionModel.activeScope,
-          )}
+          scrollAnchorScopeKey={mobileProjectCollectionScopeKey(projectCollectionModel.activeScope)}
           searchQuery={searchQuery}
           selectedEnvironmentId={selectedEnvironmentId}
           selectedProjectKey={selectedProjectKey}

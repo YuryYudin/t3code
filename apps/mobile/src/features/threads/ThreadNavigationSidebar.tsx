@@ -72,6 +72,7 @@ import {
 import {
   buildHomeProjectScopes,
   homeProjectIconFallbacksByKey,
+  resolveHomeProjectFilterScope,
 } from "../home/homeThreadList";
 import {
   buildMobileProjectCollectionsModel,
@@ -306,6 +307,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     projectCollectionModel.activeScope.kind === "project"
       ? projectCollectionModel.activeScope.projectKey
       : null;
+  const selectedProjectScope = resolveHomeProjectFilterScope(projectScopes, projects, {
+    selectedProjectKey,
+    projectGroupingMode: options.projectGroupingMode,
+  });
   const projectFilterOptions = useMemo(
     () =>
       projectCollectionModel.projectChoices.map((project) => ({
@@ -331,6 +336,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       mobileProjectCollectionScopeKey(requestedProjectCollectionScope) !==
       mobileProjectCollectionScopeKey(projectCollectionModel.activeScope)
     ) {
+      // oxlint-disable-next-line react/set-state-in-effect -- the authoritative document invalidated the optimistic scope
       setScopeOverride(projectCollectionModel.activeScope);
       if (AsyncResult.isSuccess(preferencesResult)) {
         void savePreferences({ projectCollectionScope: projectCollectionModel.activeScope });

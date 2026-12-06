@@ -124,6 +124,7 @@ vi.mock("../../state/entities", () => ({
 vi.mock("../../state/threads", () => ({
   environmentThreadShells: { quietThreadShellsAtom: atoms.steadyThreads },
   steadyNavigationThreadShellsAtom: atoms.steadyThreads,
+  useThreadListOnScreen: () => undefined,
 }));
 vi.mock("../../state/queries", () => ({
   useThreadSearch: (_environmentIds: unknown, query: string) => ({
@@ -175,6 +176,7 @@ vi.mock("../../state/workspace", () => ({
   }),
 }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
+  useSavedEnvironmentLabels: () => new Map([[ENVIRONMENT_ID, "Mac"]]),
   useSavedRemoteConnections: () => ({
     savedConnectionsById: {
       [ENVIRONMENT_ID]: { environmentId: ENVIRONMENT_ID, environmentLabel: "Mac" },
