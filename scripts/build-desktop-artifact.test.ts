@@ -10,6 +10,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -847,8 +849,11 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.notProperty(linux, "asar");
       assert.deepStrictEqual(mac.asarUnpack, [
         "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
+        "apps/server/dist/client/assets/*.{otf,ttf,woff,woff2,glb}",
       ]);
-      assert.deepStrictEqual(linux.asarUnpack, mac.asarUnpack);
+      assert.deepStrictEqual(linux.asarUnpack, [
+        "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
+      ]);
       assert.deepStrictEqual(win.asar, { smartUnpack: false });
       assert.deepStrictEqual(win.asarUnpack, [WINDOWS_NATIVE_ASAR_UNPACK_GLOB]);
       assert.deepStrictEqual(winWithoutWslRuntime.asar, win.asar);
@@ -1762,11 +1767,9 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     });
     assert.deepStrictEqual(resolveFffNativeDependencies("linux", "x64", "0.9.4"), {
       "@ff-labs/fff-bin-linux-x64-gnu": "0.9.4",
-      "@ff-labs/fff-bin-linux-x64-musl": "0.9.4",
     });
     assert.deepStrictEqual(resolveFffNativeDependencies("linux", "arm64", "0.9.4"), {
       "@ff-labs/fff-bin-linux-arm64-gnu": "0.9.4",
-      "@ff-labs/fff-bin-linux-arm64-musl": "0.9.4",
     });
   });
 
@@ -1904,5 +1907,4 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(resolved.macPasskeys, true);
     }),
   );
-
 });

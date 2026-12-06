@@ -4,6 +4,10 @@ import type { ReactNode } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+vi.hoisted(() => {
+  vi.stubGlobal("__DEV__", false);
+});
+
 vi.mock("react-native", () => ({
   BackHandler: { addEventListener: () => ({ remove: () => {} }) },
   Keyboard: { dismiss: vi.fn(), isVisible: () => false },
@@ -45,6 +49,9 @@ vi.mock("../../components/ProjectCollectionIcon", () => ({
   ProjectCollectionIcon: "project-collection-icon",
 }));
 vi.mock("../keyboard/hardwareKeyboardCommands", () => ({ useHardwareKeyboardCommand: vi.fn() }));
+vi.mock("./useThreadSearchHistory", () => ({
+  useThreadSearchHistory: () => ({ remember: vi.fn(), menu: null }),
+}));
 vi.mock("../../state/workspace", () => ({
   useWorkspaceConnectionState: () => ({ hasConnections: true }),
 }));
@@ -53,6 +60,8 @@ vi.mock("../layout/workspace/WorkspaceBrandTitle", () => ({
 }));
 vi.mock("../layout/workspace/WorkspaceTabsContext", () => ({
   useWorkspaceTabs: () => null,
+  useWorkspaceTabControls: () => null,
+  useWorkspaceTabsSelector: () => true,
 }));
 vi.mock("../layout/workspace/brand-header-options", () => ({
   getConnectionAwareBrandHeaderOptions: () => ({}),

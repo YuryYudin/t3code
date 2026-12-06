@@ -12,6 +12,7 @@ import { DEFAULT_THREAD_TERMINAL_ID } from "./types";
 
 const THREAD_ID = ThreadId.make("thread-1");
 const THREAD_REF = scopeThreadRef("environment-a" as never, THREAD_ID);
+const OTHER_THREAD_REF = scopeThreadRef("environment-b" as never, THREAD_ID);
 const layout = () =>
   selectThreadTerminalUiState(
     useTerminalUiStateStore.getState().terminalUiStateByThreadKey,

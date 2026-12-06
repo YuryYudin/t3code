@@ -210,6 +210,7 @@ describe("pickFolder", () => {
             pickFolder: () => Effect.succeedSome(selectedFolder),
           }),
           Layer.mock(ElectronWindow.ElectronWindow)({ focusedMainOrFirst: Effect.succeedNone }),
+          appWindowRegistryLayer([]),
           DesktopBackendPool.layerTest(instances),
           DesktopAppSettings.layerTest({
             ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
@@ -641,6 +642,7 @@ describe("pickFolder", () => {
             },
           }),
           appWindowRegistryLayer([first, second]),
+          DesktopBackendPool.layerTest([defaultWslInstance]),
           DesktopAppSettings.layerTest(),
           DesktopWslEnvironment.layerTest(),
           DesktopEnvironment.layer(environmentInput).pipe(
