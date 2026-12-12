@@ -449,15 +449,17 @@ def runQuality(String slug, String candidateRef) {
                 set -euo pipefail
                 exec > >(tee .fork-quality.log) 2>&1
                 node scripts/fork-release.ts verify-bootstrap
-                corepack pnpm exec vp run --filter ./scripts typecheck
                 # The product branch lists the tests that guard each fork feature.
                 test -f scripts/fork-gate-tests.txt
                 gate_tests=$(grep -v '^[[:space:]]*#' scripts/fork-gate-tests.txt)
                 corepack pnpm exec vp test run $gate_tests
                 corepack pnpm exec vp test run scripts/fork-release.test.ts scripts/fork-integration.test.ts
-                for project in packages/contracts packages/shared packages/client-runtime apps/server apps/web apps/mobile apps/desktop; do
+                # Upstream 0.1.16 folded the per-package typecheck tasks into `vp run check`, whose
+                # lint pass the fork does not hold clean, so each project runs the checker itself.
+                tsgo="$PWD/node_modules/.bin/effect-tsgo"
+                for project in scripts packages/contracts packages/shared packages/client-runtime apps/server apps/web apps/mobile apps/desktop; do
                     echo "Type check: $project"
-                    corepack pnpm exec vp run --filter "./$project" typecheck
+                    (cd "$project" && "$tsgo" tsrs --noEmit)
                 done
                 test -z "$(git status --porcelain)"
             ''') == 0
@@ -622,13 +624,14 @@ def queueIntegrationFollowup(Map resolved) {
     if (env.BRANCH_NAME != 'ops' || params.DRY_RUN || params.ACTION == 'validate-only') return
     node('built-in') {
         checkoutForkWorkspace()
-        def upstreamHead = sh(returnStdout: true, script: 'git ls-remote https://github.com/pingdotgg/t3code.git refs/heads/main | cut -f1').trim()
         def mainHead
         sshagent(credentials: ['github-pockeo-ssh']) {
             mainHead = sh(returnStdout: true, script: 'git ls-remote origin refs/heads/main | cut -f1').trim()
         }
-        if (upstreamHead != resolved.target.commit || mainHead != resolved.candidateSourceSha) {
-            echo 'New source inputs arrived during verification; queueing one integration follow-up.'
+        // Upstream main moves every few minutes; following it here re-queued nightly all day.
+        // The nightly timer picks up upstream, so only a fork main change earns a follow-up.
+        if (mainHead != resolved.candidateSourceSha) {
+            echo 'Fork main moved during verification; queueing one integration follow-up.'
             build job: 't3code/ops', wait: false, parameters: [
                 string(name: 'ACTION', value: 'sync-upstream'),
                 string(name: 'SOURCE_REF', value: ''),

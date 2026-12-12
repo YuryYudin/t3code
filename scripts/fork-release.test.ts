@@ -539,6 +539,28 @@ describe("Jenkins release pipeline", () => {
     expect(pipeline).toContain('stash name: "artifacts-android-${slug}"');
     expect(pipeline).toContain('unstash "artifacts-android-${slug}"');
   });
+
+  it("queues a nightly follow-up only when fork main moved, not for upstream churn", () => {
+    const pipeline = NodeFS.readFileSync(
+      NodePath.resolve(import.meta.dirname, "..", "Jenkinsfile"),
+      "utf8",
+    );
+    const start = pipeline.indexOf("def queueIntegrationFollowup(");
+    const followup = pipeline.slice(start, pipeline.indexOf("\ndef ", start + 1));
+
+    expect(followup).toContain("if (mainHead != resolved.candidateSourceSha) {");
+    expect(followup).not.toContain("pingdotgg/t3code");
+  });
+
+  it("type checks every product project without the per-package typecheck tasks", () => {
+    const pipeline = NodeFS.readFileSync(
+      NodePath.resolve(import.meta.dirname, "..", "Jenkinsfile"),
+      "utf8",
+    );
+
+    expect(pipeline).toContain('(cd "$project" && "$tsgo" tsrs --noEmit)');
+    expect(pipeline).not.toMatch(/vp run --filter [^\n]* typecheck/);
+  });
 });
 
 describe("durable state", () => {
