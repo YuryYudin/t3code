@@ -85,15 +85,18 @@ describe("uiStateStore pure functions", () => {
   });
 
   it("does not reorder missing or identical groups", () => {
-    const currentOrder = ["env-local:proj-a", "env-local:proj-b"];
+    const groups = ["proj-a", "proj-b"].map((project) => ({
+      memberProjects: [
+        {
+          physicalProjectKey: `env-local:${project}`,
+          workspaceRoot: `/workspace/${project}`,
+        },
+      ],
+    }));
     const state = makeUiState();
 
-    expect(reorderProjects(state, currentOrder, ["env-local:missing"], ["env-local:proj-b"])).toBe(
-      state,
-    );
-    expect(reorderProjects(state, currentOrder, ["env-local:proj-a"], ["env-local:proj-a"])).toBe(
-      state,
-    );
+    expect(reorderProjects(state, groups, groups.length, 1)).toBe(state);
+    expect(reorderProjects(state, groups, 0, 0)).toBe(state);
   });
 
   it("stores the endpoint preference by stable key", () => {

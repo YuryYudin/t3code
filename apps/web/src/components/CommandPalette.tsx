@@ -638,9 +638,6 @@ function OpenCommandPaletteDialog(props: {
       )
     : null;
   const projectCollectionScope = useUiStateStore((store) => store.projectCollectionScope);
-  // Exclude subagents, delegated tasks, side chats, workflow steps, and departed copies so opening a project lands on a top-level thread.
-  const threads = filterSearchableThreads(useVisibleThreadShells());
-  const providersByEnvironment = useEnvironmentProviders();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const activeThreadHasSubagents = useThreadHasSubagents(
     activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
