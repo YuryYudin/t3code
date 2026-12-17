@@ -12,9 +12,8 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as TestConsole from "effect/testing/TestConsole";
 import * as CliError from "effect/cli/CliError";
-import { Command } from "effect/cli";
 
-import { cli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 
 const CliRuntimeLayer = Layer.mergeAll(
   NodeServices.layer,
@@ -22,7 +21,7 @@ const CliRuntimeLayer = Layer.mergeAll(
   NetService.layer,
   FetchHttpClient.layer,
 );
-const runCli = (args: ReadonlyArray<string>) => Command.runWith(cli, { version: "0.0.0" })(args);
+const runCli = (args: ReadonlyArray<string>) => runCliWith(args, { version: "0.0.0" });
 
 const captureStdout = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {

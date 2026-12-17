@@ -647,6 +647,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   it("installs optional native dependencies for the target desktop architecture", () => {
     assert.deepStrictEqual(STAGE_INSTALL_ARGS, ["install", "--prod"]);
     assert.deepStrictEqual(createStageWorkspaceConfig({ platform: "mac", arch: "x64" }), {
+      enableGlobalVirtualStore: false,
       supportedArchitectures: {
         os: ["darwin"],
         cpu: ["x64"],
@@ -654,6 +655,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       packageExtensions: stagePackageExtensions,
     });
     assert.deepStrictEqual(createStageWorkspaceConfig({ platform: "linux", arch: "x64" }), {
+      enableGlobalVirtualStore: false,
       supportedArchitectures: {
         os: ["linux"],
         cpu: ["x64"],
@@ -662,6 +664,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       packageExtensions: stagePackageExtensions,
     });
     assert.deepStrictEqual(createStageWorkspaceConfig({ platform: "win", arch: "x64" }), {
+      enableGlobalVirtualStore: false,
       supportedArchitectures: {
         os: ["win32"],
         cpu: ["x64"],
@@ -669,6 +672,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       packageExtensions: stagePackageExtensions,
     });
     assert.deepStrictEqual(createStageWorkspaceConfig({ platform: "win", arch: "arm64" }), {
+      enableGlobalVirtualStore: false,
       supportedArchitectures: {
         os: ["win32"],
         cpu: ["arm64"],
@@ -676,6 +680,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       packageExtensions: stagePackageExtensions,
     });
     assert.deepStrictEqual(createStageWorkspaceConfig({ platform: "mac", arch: "universal" }), {
+      enableGlobalVirtualStore: false,
       supportedArchitectures: {
         os: ["darwin"],
         cpu: ["arm64", "x64"],
@@ -725,6 +730,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         },
       }),
       {
+        enableGlobalVirtualStore: false,
         supportedArchitectures: {
           os: ["linux"],
           cpu: ["x64"],
@@ -754,6 +760,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         overrides: {},
       }),
       {
+        enableGlobalVirtualStore: false,
         supportedArchitectures: {
           os: ["darwin"],
           cpu: ["arm64"],

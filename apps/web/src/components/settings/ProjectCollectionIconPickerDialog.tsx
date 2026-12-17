@@ -5,6 +5,7 @@ import {
   type ProjectCollectionVisual,
 } from "@t3tools/contracts/settings";
 import { DynamicIcon } from "lucide-react/dynamic";
+import { useMessages } from "gt-react";
 import { useRef, useState, type KeyboardEvent } from "react";
 import {
   firstEmoji,
@@ -13,7 +14,6 @@ import {
   projectIconColorClassName,
 } from "../../projectIconOptions";
 import { cn } from "~/lib/utils";
-import { m } from "~/i18n/messages";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -68,6 +68,7 @@ export function ProjectCollectionIconPickerDialog({
   onOpenChange,
   onSelect,
 }: ProjectCollectionIconPickerDialogProps) {
+  const m = useMessages();
   const [mode, setMode] = useState<"lucide" | "emoji">(
     current?.kind === "emoji" ? "emoji" : "lucide",
   );

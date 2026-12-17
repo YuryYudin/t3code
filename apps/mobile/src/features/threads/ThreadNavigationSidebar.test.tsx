@@ -219,19 +219,21 @@ vi.mock("../home/home-list-options", () => ({
 vi.mock("../home/home-route-visibility", () => ({
   useAtomValueWhileVisible: () => runtime.threads,
 }));
-vi.mock("./use-thread-list-v2-shelf-preferences", () => ({
-  useThreadListV2ShelfPreferences: () => ({
+vi.mock("./use-thread-list-shelf-preferences", () => ({
+  useThreadListShelfPreferences: () => ({
     loaded: true,
     workingShelfEnabled: false,
     workingShelfExpanded: false,
     boringSidebarEnabled: false,
     collapsedProjectFolderKeys: new Set(),
+    toggledGroupKeys: new Set(),
     settledShelfExpanded: false,
     snoozedShelfExpanded: false,
     toggleWorkingShelf: vi.fn(),
     toggleSettledShelf: vi.fn(),
     toggleSnoozedShelf: vi.fn(),
     toggleProjectFolder: vi.fn(),
+    toggleThreadGroup: vi.fn(),
   }),
 }));
 vi.mock("../home/home-route-visibility", () => ({
@@ -395,19 +397,14 @@ vi.mock("../layout/workspace/WorkspaceSidebarColumn", () => ({
   WorkspaceSidebarColumn: ({ children }: { readonly children?: unknown }) => children,
 }));
 vi.mock("./thread-list-items", () => ({
-  PendingTaskListRow: "pending-row",
+  renderThreadListProjectFolderRow: vi.fn(),
+  ThreadListPendingRow: "pending-row",
   ThreadListGroupHeader: "group-header",
   ThreadListRow: "thread-row",
+  ThreadListSettledShelfHeader: "settled-row",
   ThreadListShowMoreRow: "show-more-row",
-}));
-vi.mock("./thread-list-v2-items", () => ({
-  renderThreadListV2ProjectFolderRow: vi.fn(),
-  ThreadListV2PendingRow: "v2-pending-row",
-  ThreadListV2Row: "v2-row",
-  ThreadListV2ShowMoreRow: "v2-show-more",
-  ThreadListV2SettledShelfHeader: "v2-settled",
-  ThreadListV2SnoozedShelfHeader: "v2-snoozed",
-  ThreadListV2WorkingShelfHeader: "v2-working",
+  ThreadListSnoozedShelfHeader: "snoozed-row",
+  ThreadListWorkingShelfHeader: "working-row",
 }));
 vi.mock("../projects/ProjectCollectionsSheet", async () => {
   const React = await import("react");
@@ -563,7 +560,7 @@ function findMenuItem(
 function visibleThreadTitles(): string[] {
   return renderer!.root
     .findByType("legend-list" as never)
-    .props.data.filter((item: { type: string }) => item.type === "v2-thread")
+    .props.data.filter((item: { type: string }) => item.type === "list-thread")
     .map((item: { item: { thread: { title: string } } }) => item.item.thread.title);
 }
 
@@ -785,7 +782,7 @@ describe("ThreadNavigationSidebar project collections", () => {
 
     const list = renderer!.root.findByType("legend-list" as never);
     const pendingItem = list.props.data.find(
-      (item: { type: string }) => item.type === "v2-pending",
+      (item: { type: string }) => item.type === "list-pending",
     );
     expect(pendingItem?.pendingTask).toBe(unknownPendingTask);
 

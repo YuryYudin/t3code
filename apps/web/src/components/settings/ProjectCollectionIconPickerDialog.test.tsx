@@ -6,8 +6,8 @@ import {
 import { Children, cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { mSource as m } from "gt-react";
 import { PROJECT_ICON_COLORS } from "../../projectIconOptions";
-import { m } from "../../i18n/messages";
 
 vi.mock("lucide-react/dynamic", () => ({
   DynamicIcon: ({ name }: { readonly name: string }) => (
@@ -236,10 +236,10 @@ describe("ProjectCollectionIconPickerDialog", () => {
       }),
     );
 
-    expect(root.findByProps({ "aria-label": "Tools" }).props["aria-checked"]).toBe(true);
-    expect(focusedLabels).toEqual(["Tools"]);
+    expect(root.findByProps({ "aria-label": "Desktop" }).props["aria-checked"]).toBe(true);
+    expect(focusedLabels).toEqual(["Desktop"]);
     act(() => root.findByProps({ children: "Save icon" }).props.onClick());
-    expect(props.onSelect).toHaveBeenCalledWith({ kind: "emoji", emoji: "🛠️" });
+    expect(props.onSelect).toHaveBeenCalledWith({ kind: "emoji", emoji: "🖥️" });
   });
 
   it("cancels without emitting and resets from the next opening's visual", () => {
