@@ -22,8 +22,9 @@ import type {
   ProjectCollectionsDocument,
   SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
+import { mSource } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import {
@@ -95,7 +96,7 @@ export function buildMobileProjectCollectionsModel(input: {
       environmentId: null,
       projectGroupingMode: input.projectGroupingMode,
     },
-    input.resolve ?? m,
+    input.resolve ?? mSource,
   );
   const orderedScopes = sortHomeProjectScopes({
     scopes: pickableProjectGroups(homeScopes),
