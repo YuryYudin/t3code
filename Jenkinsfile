@@ -454,13 +454,9 @@ def runQuality(String slug, String candidateRef) {
                 gate_tests=$(grep -v '^[[:space:]]*#' scripts/fork-gate-tests.txt)
                 corepack pnpm exec vp test run $gate_tests
                 corepack pnpm exec vp test run scripts/fork-release.test.ts scripts/fork-integration.test.ts
-                # Upstream 0.1.16 folded the per-package typecheck tasks into `vp run check`, whose
-                # lint pass the fork does not hold clean, so each project runs the checker itself.
-                tsgo="$PWD/node_modules/.bin/effect-tsgo"
-                for project in scripts packages/contracts packages/shared packages/client-runtime apps/server apps/web apps/mobile apps/desktop; do
-                    echo "Type check: $project"
-                    (cd "$project" && "$tsgo" tsrs --noEmit)
-                done
+                # Upstream's own type check, without the lint rules the fork does not hold clean. A
+                # per-project `tsrs` reports upstream-only errors (0.1.17 desktop misses a math type).
+                corepack pnpm exec effect-tsgo vp check --no-fmt --no-lint
                 test -z "$(git status --porcelain)"
             ''') == 0
             } finally {

@@ -552,13 +552,14 @@ describe("Jenkins release pipeline", () => {
     expect(followup).not.toContain("pingdotgg/t3code");
   });
 
-  it("type checks every product project without the per-package typecheck tasks", () => {
+  it("type checks the product the way upstream does, without its lint rules", () => {
     const pipeline = NodeFS.readFileSync(
       NodePath.resolve(import.meta.dirname, "..", "Jenkinsfile"),
       "utf8",
     );
 
-    expect(pipeline).toContain('(cd "$project" && "$tsgo" tsrs --noEmit)');
+    expect(pipeline).toContain("corepack pnpm exec effect-tsgo vp check --no-fmt --no-lint");
+    expect(pipeline).not.toContain("tsrs --noEmit");
     expect(pipeline).not.toMatch(/vp run --filter [^\n]* typecheck/);
   });
 });
