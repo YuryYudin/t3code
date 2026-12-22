@@ -150,6 +150,7 @@ import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useProjectCollections } from "../hooks/useProjectCollections";
 import {
+  useEnvironment,
   useEnvironmentIdentities,
   useConnectedEnvironmentIds,
   useEnvironmentMachines,
@@ -959,7 +960,6 @@ function useSidebarLookups(excludedEnvironmentIds: ReadonlySet<EnvironmentId>) {
   return {
     projects,
     environments,
-    allServerConfigs,
     serverConfigs,
     allProjectGroups,
     projectGroups,
@@ -1028,7 +1028,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const {
     environments,
     projects,
-    allServerConfigs,
     serverConfigs,
     allProjectGroups,
     projectGroups,
@@ -1257,6 +1256,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // thread once. Render decides the widening, so the first frame of the new route
   // already lists the row; the active row's ref callback scrolls to it.
   const projectCollections = useProjectCollections();
+  const projectCollectionsEnvironment = useEnvironment(projectCollections.referenceEnvironmentId);
   const [projectCollectionPickerOpen, setProjectCollectionPickerOpen] = useState(false);
   const openProjectCollectionPicker = () => setProjectCollectionPickerOpen(true);
   const closeProjectCollectionPicker = () => setProjectCollectionPickerOpen(false);
@@ -1334,16 +1334,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : sidebarProjectCollectionScopeValue(projectCollectionsModel.scope),
     excludedIds,
   ]);
-  const projectCollectionsReferenceEnvironment = environments.find(
-    (environment) => environment.environmentId === projectCollections.referenceEnvironmentId,
-  );
-  const projectCollectionsEnvironment = projectCollectionsReferenceEnvironment
-    ? {
-        ...projectCollectionsReferenceEnvironment,
-        serverConfig:
-          allServerConfigs.get(projectCollectionsReferenceEnvironment.environmentId) ?? null,
-      }
-    : null;
   const scopedProjectKeys = revealWidensScope ? null : projectCollectionsModel.scopedProjectKeys;
   const scopedProjectGroups =
     scopedProjectKeys === null
@@ -1408,11 +1398,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Scope flips drop the selection: rows selected under the old scope may be
   // hidden now, and bulk actions must never count or touch invisible rows.
   const selectionScopeRef = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the external selection store aligned with scope changes that can arrive outside sidebar handlers
   useEffect(() => {
     if (selectionScopeRef.current === projectCollectionScopeKey) return;
     selectionScopeRef.current = projectCollectionScopeKey;
     clearSelection();
-  }, [clearSelection, projectCollectionScopeKey]);
+  }, [clearSelection, projectCollectionScopeKey, selectionScopeRef]);
 
   const openProjectSettings = useStableCallback(
     (projectGroup: SidebarProjectSnapshot, projectRef?: ScopedProjectRef) => {
