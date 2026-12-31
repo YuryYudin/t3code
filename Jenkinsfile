@@ -144,7 +144,7 @@ def requestIntegrationRepair(Map resolved, String feedback = '') {
             ]) {
                 sh "node scripts/fork-integration.ts request ${integrationArgs(resolved)} ${feedbackArg}"
                 try {
-                    timeout(time: 35, unit: 'MINUTES') {
+                    timeout(time: 90, unit: 'MINUTES') {
                         waitUntil(initialRecurrencePeriod: 5000, quiet: true) {
                             sh "node scripts/fork-integration.ts finish ${integrationArgs(resolved)} > .fork-integration.json"
                             return readJsonScalar('.fork-integration.json', 'status') != 'waiting'

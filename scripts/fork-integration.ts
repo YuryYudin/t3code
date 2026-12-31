@@ -5,10 +5,14 @@ import * as NodePath from "node:path";
 import {
   Integration,
   dispatchRepair,
+  endedRepairTurn,
+  repairThreadId,
   stopRepair,
   verifiedIntegrationCurrent,
   workflowLock,
   type Dispatch,
+  type ReadRuns,
+  type RepairRun,
 } from "./lib/fork-integration.ts";
 import { assertAbsoluteStateDirectory } from "./lib/fork-release.ts";
 
@@ -36,6 +40,28 @@ function t3Dispatch(): Dispatch {
     if (!response.ok) throw new Error(`T3 repair dispatch rejected with HTTP ${response.status}.`);
     const receipt = (await response.json()) as { sequence: number };
     return receipt.sequence;
+  };
+}
+/** Reading needs orchestration:read. An older operate-only token still repairs, it only waits longer. */
+function t3ReadRuns(): ReadRuns {
+  const base = flags.get("base-url") ?? process.env.T3CODE_JENKINS_BASE_URL;
+  const token = flags.get("token") ?? process.env.T3CODE_JENKINS_TOKEN;
+  return async (threadId) => {
+    if (!base || !token) return undefined;
+    try {
+      const response = await fetch(
+        `${base.replace(/\/$/, "")}/api/orchestration/threads/${encodeURIComponent(threadId)}/bounded?deferWork=1`,
+        {
+          headers: { Authorization: `Bearer ${token}`, "x-t3-orchestration-protocol": "2" },
+          signal: AbortSignal.timeout(30000),
+        },
+      );
+      if (!response.ok) return undefined;
+      const body = (await response.json()) as { projection?: { runs?: ReadonlyArray<RepairRun> } };
+      return body.projection?.runs;
+    } catch {
+      return undefined;
+    }
   };
 }
 async function main() {
@@ -84,13 +110,25 @@ async function main() {
         t3Dispatch(),
         feedback,
       );
-      return output({ requestId: request.id, attempt: request.attempt });
+      return output({
+        requestId: request.id,
+        attempt: request.attempt,
+        detectsEndedTurn: (await t3ReadRuns()(repairThreadId(integration.read()))) !== undefined,
+      });
     }
     case "stop":
       await stopRepair(integration, t3Dispatch());
       return output({ status: "stopped" });
-    case "finish":
-      return output(integration.finish() ?? { status: "waiting" });
+    case "finish": {
+      const finished = integration.finish();
+      if (finished) return output(finished);
+      const ended = await endedRepairTurn(integration, t3ReadRuns());
+      if (ended === undefined) return output({ status: "waiting" });
+      // The receipt may have landed between the two checks.
+      const late = integration.finish();
+      if (late) return output(late);
+      throw new Error(`The repair turn ended as ${ended} without a completion receipt.`);
+    }
     case "bundle":
       return output(integration.bundle(NodePath.resolve(flag("output")), flag("ref")));
     case "quality":

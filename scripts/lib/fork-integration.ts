@@ -9,6 +9,8 @@ export const ZERO_SHA = "0".repeat(40);
 export const REPAIR_LIMIT = 2;
 export const STABLE_SOURCE_REPAIR_LIMIT = 12;
 export const STABLE_QUALITY_REPAIR_LIMIT = 3;
+/** Turns which ended without an answer, such as a rejected model, do not use up the limits above. */
+export const UNANSWERED_REPAIR_LIMIT = 5;
 export interface IntegrationInputs {
   readonly source: string;
   readonly target: string;
@@ -21,7 +23,10 @@ export interface RepairRequest {
   readonly createdAt: string;
   readonly receiptSequence?: number;
   readonly completed?: boolean;
+  /** Jenkins gave up on this turn: it never answered, or its answer was rejected. */
+  readonly ended?: "unanswered" | "rejected";
   readonly stage?: string;
+  readonly feedback?: string;
 }
 export interface IntegrationState {
   readonly schemaVersion: 1;
@@ -375,15 +380,15 @@ export class Integration {
   request(feedback = ""): { state: IntegrationState; request: RepairRequest } {
     let state = this.read();
     const previous = state.requests.at(-1);
-    if (previous && !previous.completed) return { state, request: previous };
+    if (previous && !previous.completed && !previous.ended) return { state, request: previous };
     const stage = state.replay.pending ? `replay:${state.replay.pending}` : "quality";
     // Advancing to another patch is progress, not a retry of the same failure.
-    const used = state.requests.filter((request) => request.stage === stage).length;
+    const answered = state.requests.filter((request) => request.ended !== "unanswered");
+    const used = answered.filter((request) => request.stage === stage).length;
     const repairLimit = stage === "quality" ? STABLE_QUALITY_REPAIR_LIMIT : REPAIR_LIMIT;
     if (
       stage !== "quality" &&
-      state.requests.filter((request) => request.stage !== "quality").length >=
-        STABLE_SOURCE_REPAIR_LIMIT
+      answered.filter((request) => request.stage !== "quality").length >= STABLE_SOURCE_REPAIR_LIMIT
     )
       throw new Error(
         `Automatic replay exhausted ${STABLE_SOURCE_REPAIR_LIMIT} source repairs for input ${state.id}; unchanged retries will reuse this incident.`,
@@ -392,8 +397,16 @@ export class Integration {
       throw new Error(
         `Automatic repair exhausted ${repairLimit} attempts for input ${state.id} at ${stage}; unchanged retries will reuse this incident.`,
       );
+    if (state.requests.length - answered.length >= UNANSWERED_REPAIR_LIMIT)
+      throw new Error(
+        `Automatic repair got no answer from ${UNANSWERED_REPAIR_LIMIT} turns for input ${state.id}; check the repair thread and the configured model.`,
+      );
     if (!["needs-repair", "prepared"].includes(state.status))
       throw new Error("Candidate does not need repair.");
+    const retry = previous?.ended !== undefined && previous.stage === stage;
+    // The ended turn left its edits behind, so the guard now reports a dirty checkout and
+    // hides the failure it was asked to repair.
+    if (retry && previous.feedback) feedback = previous.feedback;
     if (feedback) {
       // A failed gate invalidates resolutions recorded during that attempt.
       NodeFS.rmSync(NodePath.join(state.checkout, ".git", "rr-cache"), {
@@ -414,6 +427,11 @@ export class Integration {
       `Use git -c safe.directory=${state.checkout} for Git commands in this checkout. Do not create commits, reset HEAD, abort a merge, change remotes, push, release, or alter Jenkins/signing credentials. Jenkins creates commits and promotes only after its gates pass.`,
       "Preserve upstream changes and fork Collections on web/desktop/mobile, multi-window support, remote connections, and fork update identity. Read both sides of each conflict; do not resolve application files wholesale with ours/theirs. Preserve independent upstream and fork tests. For dependency changes align React and react-test-renderer and regenerate pnpm-lock.yaml after resolving manifests. Preserve upstream dependency .patch assets and read-only .repos references byte for byte; their whitespace is part of the upstream snapshot. Exclude **/*.patch and .repos when running git diff --check.",
       `Unresolved paths: ${state.conflicts.join(", ") || "none; repair the gate failure below"}.`,
+      ...(retry
+        ? [
+            "Jenkins ended an earlier attempt at this repair, and its edits may still be in this checkout. Review them and continue from there; the unresolved paths above may already be resolved.",
+          ]
+        : []),
       "Do not weaken tests or verification gates.",
       "Run only focused checks relevant to the repair when tools are already available. Do not install the entire workspace just to run checks; Jenkins owns dependency installation, repository-wide checks, and native builds. If local test tooling is unavailable, finish the source resolution and return the receipt so Jenkins can supply gate feedback. Do not start browsers, dev servers, devices, or touch live ~/.t3/userdata.",
       feedback
@@ -427,7 +445,8 @@ export class Integration {
       attempt,
       message,
       createdAt: new Date().toISOString(),
-      ...(stage === undefined ? {} : { stage }),
+      stage,
+      ...(feedback ? { feedback: feedback.slice(-16000) } : {}),
     };
     state = this.save({ ...state, requests: [...state.requests, request] });
     NodeFS.rmSync(NodePath.join(state.checkout, ".fork-repair-complete.json"), { force: true });
@@ -443,12 +462,32 @@ export class Integration {
       requests: state.requests.map((r) => (r.id === id ? { ...r, receiptSequence: sequence } : r)),
     });
   }
+  /** Closes the open request, so the next run asks again instead of waiting for an ended turn. */
+  endRequest(): void {
+    const open = this.read().requests.at(-1);
+    if (!open || open.completed || open.ended) return;
+    let ended: RepairRequest["ended"] = "unanswered";
+    try {
+      // The turn may have answered since Jenkins last looked.
+      if (this.finish()) return;
+    } catch {
+      ended = "rejected";
+    }
+    const state = this.read();
+    this.save({
+      ...state,
+      requests: state.requests.map((request) =>
+        request.id === open.id && !request.completed ? { ...request, ended } : request,
+      ),
+    });
+  }
   finish(): IntegrationState | undefined {
     let state = this.read();
     const request = state.requests.at(-1);
     const receiptPath = NodePath.join(state.checkout, ".fork-repair-complete.json");
     if (!request || !NodeFS.existsSync(receiptPath)) return undefined;
     if (request.completed) return this.advance(state);
+    if (request.ended) return undefined;
     const receipt = readJsonFile<{ requestId: string; status: string; detail?: string }>(
       receiptPath,
     );
@@ -668,8 +707,36 @@ export async function dispatchRepair(
   integration.accepted(request.id, sequence);
   return request;
 }
-/** Ends the candidate's repair turn so a timed-out wait leaves nothing running. */
+export interface RepairRun {
+  readonly ordinal: number;
+  readonly status: string;
+  readonly userMessageId: string;
+  readonly completedAt: string | null;
+}
+/** Undefined when T3 does not answer or the token may not read threads. */
+export type ReadRuns = (threadId: string) => Promise<ReadonlyArray<RepairRun> | undefined>;
+// T3 may continue an ended turn by itself, for example after a restart or background work.
+const TURN_END_GRACE_MS = 5 * 60 * 1000;
+/** The status the open repair turn ended with, or undefined while it may still answer. */
+export async function endedRepairTurn(
+  integration: Integration,
+  readRuns: ReadRuns,
+  now = Date.now(),
+): Promise<string | undefined> {
+  const state = integration.read();
+  const request = state.requests.at(-1);
+  if (!request || request.completed || request.ended) return undefined;
+  const runs = await readRuns(repairThreadId(state));
+  const asked = runs?.find((run) => run.userMessageId === request.id);
+  if (!runs || !asked) return undefined;
+  const last = runs.reduce((latest, run) => (run.ordinal > latest.ordinal ? run : latest), asked);
+  if (!["completed", "failed", "interrupted", "cancelled"].includes(last.status)) return undefined;
+  if (!last.completedAt || now - Date.parse(last.completedAt) < TURN_END_GRACE_MS) return undefined;
+  return last.status;
+}
+/** Ends the candidate's repair turn so a wait Jenkins gave up on leaves nothing running. */
 export async function stopRepair(integration: Integration, dispatch: Dispatch): Promise<void> {
+  integration.endRequest();
   const state = integration.read();
   const request = state.requests.at(-1);
   if (!request) return;

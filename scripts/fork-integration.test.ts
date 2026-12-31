@@ -8,8 +8,10 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import {
   Integration,
   STABLE_SOURCE_REPAIR_LIMIT,
+  UNANSWERED_REPAIR_LIMIT,
   ZERO_SHA,
   dispatchRepair,
+  endedRepairTurn,
   integrationGit,
   repairThreadId,
   shareCheckout,
@@ -257,6 +259,87 @@ describe("nightly candidates", () => {
     await stopRepair(resumed, dispatch);
     expect(commands.at(-1)).toBe("thread.session.stop");
     expect([...threads]).toEqual([nightlyThread]);
+  });
+
+  it("asks again after a turn which never answered, without using up the repair limit", async () => {
+    const f = fixture();
+    f.integration.prepare(f.repo);
+    const turns: string[] = [];
+    const dispatch = async (payload: Record<string, unknown>) => {
+      if (payload.type === "thread.turn.start") turns.push(String(payload.commandId));
+      return 1;
+    };
+    // A Jenkins run asks once, gives up, and stops the turn. The next run must not wait on it.
+    for (let run = 1; run <= UNANSWERED_REPAIR_LIMIT; run++) {
+      await dispatchRepair(f.integration, "project", {}, dispatch);
+      await stopRepair(f.integration, dispatch);
+      expect(f.integration.finish()).toBeUndefined();
+      expect(new Set(turns).size).toBe(run);
+    }
+    expect(f.integration.read().requests.at(-1)!.message).toMatch(/earlier attempt/);
+    expect(() => f.integration.request()).toThrow(/no answer from 5 turns/);
+  });
+
+  it("keeps the gate failure for the next turn when a quality repair gets no answer", async () => {
+    const f = fixture();
+    f.integration.prepare(f.repo);
+    f.integration.request();
+    f.repair(f.integration);
+    const dispatch = async () => 1;
+    await dispatchRepair(f.integration, "project", {}, dispatch, "SidebarTest failed");
+    await stopRepair(f.integration, dispatch);
+    const retry = await dispatchRepair(
+      f.integration,
+      "project",
+      {},
+      dispatch,
+      "Integration candidate is dirty.",
+    );
+    expect(retry.message).toContain("SidebarTest failed");
+    expect(retry.message).not.toContain("candidate is dirty");
+  });
+
+  it("counts a rejected answer and keeps an answer which arrived as Jenkins gave up", async () => {
+    const f = fixture();
+    const state = f.integration.prepare(f.repo);
+    const dispatch = async () => 1;
+    const answer = (status: string) =>
+      atomicWriteJson(NodePath.join(state.checkout, ".fork-repair-complete.json"), {
+        requestId: f.integration.read().requests.at(-1)!.id,
+        status,
+      });
+    await dispatchRepair(f.integration, "project", {}, dispatch);
+    answer("failed");
+    expect(() => f.integration.finish()).toThrow(/Repair agent failed/);
+    await stopRepair(f.integration, dispatch);
+    expect(f.integration.read().requests.at(-1)!.ended).toBe("rejected");
+
+    await dispatchRepair(f.integration, "project", {}, dispatch);
+    NodeFS.writeFileSync(NodePath.join(state.checkout, "feature.txt"), "both\n");
+    integrationGit(state.checkout, ["add", "feature.txt"]);
+    answer("completed");
+    await stopRepair(f.integration, dispatch);
+    expect(f.integration.read()).toMatchObject({ status: "prepared" });
+    expect(f.integration.read().requests.at(-1)).toMatchObject({ completed: true });
+  });
+
+  it("notices a turn which ended without an answer once T3 has had time to continue it", async () => {
+    const f = fixture();
+    f.integration.prepare(f.repo);
+    const { request } = f.integration.request();
+    const completedAt = "2026-12-29T03:00:00.000Z";
+    const at = (minutes: number) => Date.parse(completedAt) + minutes * 60_000;
+    const failed = { ordinal: 2, status: "failed", userMessageId: request.id, completedAt };
+    const ended = (runs: ReadonlyArray<typeof failed> | undefined, minutes: number) =>
+      endedRepairTurn(f.integration, async () => runs, at(minutes));
+    expect(await ended([failed], 1)).toBeUndefined();
+    expect(await ended([failed], 6)).toBe("failed");
+    // T3 continued the turn by itself, or the token cannot read the thread.
+    expect(
+      await ended([failed, { ...failed, ordinal: 3, status: "running", userMessageId: "next" }], 6),
+    ).toBeUndefined();
+    expect(await ended([{ ...failed, userMessageId: "older-request" }], 6)).toBeUndefined();
+    expect(await ended(undefined, 6)).toBeUndefined();
   });
 
   it("does not treat dispatch acceptance as repair completion", () => {
