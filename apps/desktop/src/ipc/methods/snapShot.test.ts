@@ -10,6 +10,7 @@ import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as DesktopSnapShot from "../../snapShot/DesktopSnapShot.ts";
 import * as DesktopAppWindowRegistry from "../../window/DesktopAppWindowRegistry.ts";
+import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import {
   checkSnapShotShortcut,
   requestSnapShotPermissions,
@@ -156,6 +157,9 @@ describe("window capture IPC", () => {
     const webContents = { id: 7, getZoomFactor: () => 1.25 };
     const layer = Layer.mergeAll(
       DesktopAppWindowRegistry.layer,
+      Layer.succeed(DesktopWindow.DesktopWindow, {
+        threadPopout: () => Effect.die("unexpected thread pop-out lookup"),
+      } as unknown as DesktopWindow.DesktopWindow["Service"]),
       Layer.succeed(
         ElectronWindow.ElectronWindow,
         ElectronWindow.ElectronWindow.of({

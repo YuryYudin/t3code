@@ -5933,6 +5933,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           worktreePath: null,
         },
         events,
+        undefined,
       );
     }
 
