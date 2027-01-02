@@ -76,7 +76,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer term
       await NodeFSP.writeFile(
         NodePath.join(toolBin, "curl"),
         `#!${process.execPath}
-const { spawnSync } = require('node:child_process');
+import { spawnSync } from 'node:child_process';
 const args = process.argv.slice(2).map(arg => arg === 'https://github.com/YuryYudin/t3code/releases/latest' ? 'http://127.0.0.1:${address.port}/releases/latest' : arg);
 const child = spawnSync(${JSON.stringify(curl)}, args, { stdio: 'inherit' });
 process.exit(child.status ?? 1);
@@ -404,6 +404,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
   // regression: #66527
   it("keeps a desktop launcher that runs a newer build than the default channel", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-desktop-"));
+    const version = "1.2.3-4";
     try {
       const home = NodePath.join(root, "home");
       const binDir = NodePath.join(root, "bin");
@@ -422,7 +423,7 @@ echo 'v1.2.4-nightly.20261226.1'
       // Answers the latest stable release lookup; the output file is curl's last argument.
       await NodeFSP.writeFile(
         NodePath.join(tools, "curl"),
-        `#!/bin/sh\nfor out; do :; done\necho '{"tag_name": "v1.2.3"}' > "$out"\nprintf 200\n`,
+        `#!/bin/sh\nfor out; do :; done\necho '{"tag_name": "v${version}"}' > "$out"\nprintf 200\n`,
         { mode: 0o755 },
       );
 
@@ -433,20 +434,31 @@ echo 'v1.2.4-nightly.20261226.1'
         FORCE_COLOR: "1",
         NO_COLOR: "",
       };
-      const result = await installOver({ script: "install.sh", home, binDir, env });
+      const result = await installOver({ script: "install.sh", home, binDir, version, env });
       expect(await NodeFSP.readFile(link, "utf8"), result.output).toBe(desktop);
       expect(result.code, result.output).toBe(0);
-      expect(result.output).toContain("it runs 1.2.4-nightly.20261226.1, newer than 1.2.3");
+      expect(result.output).toContain(`it runs 1.2.4-nightly.20261226.1, newer than ${version}`);
 
       const chosen = await installOver({
         script: "install.sh",
         home,
         binDir,
+        version,
         env: { ...env, T3CODE_CHANNEL: "stable" },
       });
       expect(await NodeFSP.readFile(link, "utf8"), chosen.output).toBe(
         launcherScript(NodePath.join(chosen.target, "t3")),
       );
+
+      // A later fork revision must also survive the default install.
+      const newerDesktop = "#!/bin/sh\necho 't3 v1.2.3-10'\n";
+      await NodeFSP.writeFile(NodePath.join(home, "bin/t3"), newerDesktop);
+      await NodeFSP.rm(link);
+      await NodeFSP.symlink(NodePath.join(home, "bin/t3"), link);
+      const newer = await installOver({ script: "install.sh", home, binDir, version, env });
+      expect(newer.code, newer.output).toBe(0);
+      expect(await NodeFSP.readFile(link, "utf8"), newer.output).toBe(newerDesktop);
+      expect(newer.output).toContain(`it runs 1.2.3-10, newer than ${version}`);
 
       // A stable release is newer than its own nightlies.
       await NodeFSP.writeFile(
@@ -455,7 +467,7 @@ echo 'v1.2.4-nightly.20261226.1'
       );
       await NodeFSP.rm(link);
       await NodeFSP.symlink(NodePath.join(home, "bin/t3"), link);
-      const upgrade = await installOver({ script: "install.sh", home, binDir, env });
+      const upgrade = await installOver({ script: "install.sh", home, binDir, version, env });
       expect(await NodeFSP.readFile(link, "utf8"), upgrade.output).toBe(
         launcherScript(NodePath.join(upgrade.target, "t3")),
       );

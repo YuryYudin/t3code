@@ -229,13 +229,30 @@ case "$version" in
     ;;
 esac
 
-# True when release $1 (X.Y.Z) is newer than $2. macOS sort may lack -V.
+# Only a numeric suffix is a stable fork revision. A nightly or preview has no revision.
+release_revision() {
+  case "$1" in
+    *-*)
+      revision="${1#*-}"
+      case "$revision" in
+        ''|*[!0-9]*) printf '0' ;;
+        *) printf '%s' "$revision" ;;
+      esac
+      ;;
+    *) printf '0' ;;
+  esac
+}
+
+# Compare major, minor, patch and fork revision numerically. macOS sort may lack -V.
 newer_release() (
+  desktop_revision="$(release_revision "$1")"
+  latest_revision="$(release_revision "$2")"
   IFS=.
-  set -- $1 $2
+  set -- ${1%%-*} ${2%%-*}
   [ "$1" -eq "$4" ] || { [ "$1" -gt "$4" ]; exit; }
   [ "$2" -eq "$5" ] || { [ "$2" -gt "$5" ]; exit; }
-  [ "$3" -gt "$6" ]
+  [ "$3" -eq "$6" ] || { [ "$3" -gt "$6" ]; exit; }
+  [ "$desktop_revision" -gt "$latest_revision" ]
 )
 # An older t3 cannot open a database the desktop app's newer build has migrated, so the default
 # run keeps the app's t3 command. A chosen version or channel still replaces it.
@@ -244,8 +261,7 @@ if [ -z "${T3CODE_VERSION:-}${T3CODE_CHANNEL:-}" ] &&
   # Under `curl | sh` stdin is this script, so the launcher must not read it.
   desktop_version="$(NO_COLOR=1 "${bin_dir}/t3" --version </dev/null 2>/dev/null | sed -n 's/^t3 v\([0-9].*\)$/\1/p')"
   desktop_release="$(printf '%s\n' "$desktop_version" | sed -n 's/^\([0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\)\(-.*\)\{0,1\}$/\1/p')"
-  # The default channel only finds plain X.Y.Z, which is newer than its own prereleases.
-  if [ -n "$desktop_release" ] && newer_release "$desktop_release" "$version"; then
+  if [ -n "$desktop_release" ] && newer_release "$desktop_version" "$version"; then
     if "$interactive"; then printf '\r\033[2K' >&2; fi
     printf '  Kept the t3 command from your desktop app: it runs %s, newer than %s.\n  To replace it anyway, set T3CODE_CHANNEL=stable and run this again.\n\n' "$desktop_version" "$version" >&2
     case ":${PATH}:" in

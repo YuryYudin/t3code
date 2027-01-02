@@ -41,6 +41,7 @@ const runtime = vi.hoisted(() => ({
 const atoms = vi.hoisted(() => ({
   preferences: Symbol("preferences"),
   listEnvironments: Symbol("listEnvironments"),
+  snoozePresets: Symbol("snoozePresets"),
   rowPermissions: Symbol("rowPermissions"),
   steadyThreads: Symbol("steadyThreads"),
 }));
@@ -102,7 +103,6 @@ vi.mock("@effect/atom-react", () => ({
             machineByEnvironmentId: new Map(),
             settlementEnvironmentIds: new Set(),
             snoozeEnvironmentIds: new Set(),
-            snoozePresetsByEnvironmentId: new Map(),
             pinningEnvironmentIds: new Set(),
             autoSettleOptOutEnvironmentIds: new Set(),
             pinReorderEnvironmentIds: new Set(),
@@ -124,6 +124,7 @@ vi.mock("../../state/preferences", () => ({
 }));
 vi.mock("../../state/presentation", () => ({
   threadListEnvironmentsAtom: atoms.listEnvironments,
+  threadListSnoozePresetsAtom: atoms.snoozePresets,
 }));
 vi.mock("../../state/thread-row-permissions-atom", () => ({
   threadRowPermissionsAtom: atoms.rowPermissions,

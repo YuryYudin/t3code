@@ -835,6 +835,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       "!apps/desktop/prod-resources/browser-secret/**/*",
       "!apps/desktop/prod-resources/apple-speech",
       "!apps/desktop/prod-resources/apple-speech/**/*",
+      "!apps/desktop/prod-resources/mac-modifier-pair",
+      "!apps/desktop/prod-resources/mac-modifier-pair/**/*",
       "!apps/desktop/prod-resources/windows-server",
       "!apps/desktop/prod-resources/windows-server/**/*",
       "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
@@ -909,6 +911,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.deepStrictEqual(mac.extraResources, [
         ...DESKTOP_EXTRA_RESOURCES,
         ...MAC_APPLE_SPEECH_EXTRA_RESOURCES,
+        { from: "apps/desktop/prod-resources/mac-modifier-pair", to: "mac-modifier-pair" },
       ]);
       assert.deepStrictEqual(linux.extraResources, [
         ...DESKTOP_EXTRA_RESOURCES,
